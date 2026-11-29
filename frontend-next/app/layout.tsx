@@ -97,6 +97,8 @@ export default function RootLayout({
                   "@id": "https://www.fajaede.nl/#organization",
                   "name": "fajaede",
                   "url": "https://www.fajaede.nl/",
+                  "logo": { "@type": "ImageObject", "url": "https://www.fajaede.nl/wp-content/uploads/cropped-favicon-270x270.jpg", "width": 270, "height": 270 },
+                  "image": "https://www.fajaede.eu/images/searchfajaedeseo.jpg",
                   "email": "info@fajaede.nl",
                   "telephone": "+32498397890",
                   "vatID": "BE1032407424",
