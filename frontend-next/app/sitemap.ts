@@ -3,35 +3,36 @@ import type { MetadataRoute } from "next";
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Gebruik de officiële domeinnaam uit de environment variables, met een fallback.
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://www.fajaede.eu";
-  // Static routes always included
+  // Static routes always included. lastModified = the date the visible content of that page last changed
+  // (update it with every content change; Google trusts lastmod only when it is accurate).
   const staticRoutes: MetadataRoute.Sitemap = [
     {
       url: baseUrl,
-      lastModified: "2024-05-20", // Gebruik een statische datum voor de laatste grote wijziging
+      lastModified: "2026-11-29", // FAQ on the homepage
       changeFrequency: "daily",
       priority: 1.0,
     },
     {
       url: `${baseUrl}/privacy-policy`,
-      lastModified: "2024-05-20",
+      lastModified: "2026-11-22",
       changeFrequency: "monthly",
       priority: 0.8,
     },
     {
       url: `${baseUrl}/algemene-voorwaarden`,
-      lastModified: "2026-11-12",
+      lastModified: "2026-11-19",
       changeFrequency: "yearly",
       priority: 0.5,
     },
     {
       url: `${baseUrl}/builder`,
-      lastModified: "2026-11-12",
+      lastModified: "2026-11-22",
       changeFrequency: "monthly",
       priority: 0.7,
     },
     {
       url: `${baseUrl}/cookie-policy`,
-      lastModified: "2024-05-20",
+      lastModified: "2026-11-12",
       changeFrequency: "monthly",
       priority: 0.8,
     },

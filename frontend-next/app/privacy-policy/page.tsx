@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import PageJsonLd from "../components/PageJsonLd";
 
 export const metadata: Metadata = {
   title: "Privacybeleid | fajaede.eu",
@@ -9,6 +10,8 @@ export const metadata: Metadata = {
 
 export default function PrivacyPolicy() {
   return (
+    <>
+    <PageJsonLd path="/privacy-policy" name={"Privacybeleid | fajaede.eu"} description={"Welke gegevens fajaede.eu, de Builder en de Developer API verwerken, waarom, hoe lang en met wie, en welke rechten u heeft."} />
     <main
       style={{
         maxWidth: 960,
@@ -193,5 +196,6 @@ export default function PrivacyPolicy() {
         opnemen via de contactgegevens vermeld onder punt 1.
       </p>
     </main>
+    </>
   );
 }

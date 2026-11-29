@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import HomeClient from "./HomeClient";
+import HomeFaq, { homeFaqSchema } from "./components/HomeFaq";
+import PageJsonLd from "./components/PageJsonLd";
 
 const title = "fajaede.eu | Europese zoekmachine zonder tracking";
 const description =
@@ -12,5 +14,11 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <HomeClient />;
+  return (
+    <>
+      <PageJsonLd path="/" name={title} description={description} extra={[homeFaqSchema]} />
+      <HomeClient />
+      <HomeFaq />
+    </>
+  );
 }

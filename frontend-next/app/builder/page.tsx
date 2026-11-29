@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import BuilderClient from "./BuilderClient";
+import PageJsonLd from "../components/PageJsonLd";
 
 const title = "Website Builder met AI | fajaede.eu";
 const description =
@@ -14,5 +15,10 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <BuilderClient />;
+  return (
+    <>
+      <PageJsonLd path="/builder" name={title} description={description} />
+      <BuilderClient />
+    </>
+  );
 }

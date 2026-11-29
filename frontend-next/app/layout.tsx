@@ -48,9 +48,8 @@ export const metadata: Metadata = {
     "fb:app_id": "567594986640691",
     "geo.placename": "Berchem, Antwerpen",
     "geo.region": "BE-VAN",
-    "geo.position": "51.1906;4.4304",
-    "ICBM": "51.1906, 4.4304",
-    "Fajaede": "Martinn Margaritha",
+    "geo.position": "51.2003;4.4269",
+    "ICBM": "51.2003, 4.4269",
     "twitter:label1": "Written by",
     "twitter:data1": "Martinn Margaritha",
   },
@@ -99,8 +98,10 @@ export default function RootLayout({
                   "name": "fajaede",
                   "url": "https://www.fajaede.nl/",
                   "email": "info@fajaede.nl",
-                  "address": { "@type": "PostalAddress", "addressLocality": "Berchem", "addressRegion": "Antwerpen", "postalCode": "2600", "addressCountry": "BE" },
-                  "sameAs": ["https://www.fajaede.eu/", "https://psa.fajaede.nl/", "https://github.com/fajaede"]
+                  "telephone": "+32498397890",
+                  "vatID": "BE1032407424",
+                  "address": { "@type": "PostalAddress", "streetAddress": "Lodewijk de Koninckstraat 31", "addressLocality": "Berchem", "addressRegion": "Antwerpen", "postalCode": "2600", "addressCountry": "BE" },
+                  "sameAs": ["https://www.fajaede.eu/", "https://psa.fajaede.nl/", "https://github.com/fajaede", "https://www.facebook.com/fajaede1", "https://twitter.com/fajaedesr"]
                 },
                 {
                   "@type": "WebSite",
@@ -110,28 +111,8 @@ export default function RootLayout({
                   "inLanguage": "nl",
                   "description": description,
                   "publisher": { "@id": "https://www.fajaede.nl/#organization" }
-                },
-                {
-                  "@type": "FAQPage",
-                  "mainEntity": [
-                    {
-                      "@type": "Question",
-                      "name": "Wat is fajaedeAi?",
-                      "acceptedAnswer": {
-                        "@type": "Answer",
-                        "text": "FajaedeAI is een onafhankelijke Europese zoekmachine. Volledig privacy-gericht en speciaal ontwikkeld voor EU-burgers om veilig, neutraal en zonder profilering of tracking het web te doorzoeken."
-                      }
-                    },
-                    {
-                      "@type": "Question",
-                      "name": "Wat is fajaedeseo?",
-                      "acceptedAnswer": {
-                        "@type": "Answer",
-                        "text": "FajaedeSEO is een slimme WordPress (WP) plugin voor geavanceerde SEO automation. Het helpt website-eigenaren hun processen te automatiseren en hun organische vindbaarheid efficiënt te optimaliseren."
-                      }
-                    }
-                  ]
                 }
+                // FAQPage lives on the homepage only (app/components/HomeFaq.tsx), where its questions are visible.
               ]
             }).replace(/</g, "\\u003c")
           }}

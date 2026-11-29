@@ -2,10 +2,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { COMPANY } from '../components/LegalFooter';
+import PageJsonLd from '../components/PageJsonLd';
 
 export const metadata: Metadata = {
   title: 'Algemene voorwaarden | fajaede.eu',
-  description: 'Algemene voorwaarden en herroepingsbeleid voor fajaede.eu en fajaede Builder.',
+  description: 'Algemene voorwaarden en herroepingsbeleid van fajaede.eu, de Website Builder en de Developer API: bestellen, betalen, levering, aansprakelijkheid en opzeggen.',
   alternates: { canonical: '/algemene-voorwaarden' },
 };
 
@@ -28,6 +29,8 @@ function Section({ id, title, children }: { id?: string; title: string; children
 
 export default function AlgemeneVoorwaarden() {
   return (
+    <>
+    <PageJsonLd path="/algemene-voorwaarden" name={"Algemene voorwaarden | fajaede.eu"} description={"Algemene voorwaarden en herroepingsbeleid van fajaede.eu, de Website Builder en de Developer API: bestellen, betalen, levering, aansprakelijkheid en opzeggen."} />
     <main
       style={{
         maxWidth: 960,
@@ -244,5 +247,6 @@ export default function AlgemeneVoorwaarden() {
         </p>
       </Section>
     </main>
+    </>
   );
 }

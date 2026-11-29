@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import PageJsonLd from "../components/PageJsonLd";
 
 export const metadata: Metadata = {
   title: "Cookiebeleid | fajaede.eu",
-  description: "Welke cookies en opslag fajaede.eu gebruikt: alleen strikt noodzakelijke, geen tracking.",
+  description: "Welke cookies en opslag fajaede.eu gebruikt: alleen strikt noodzakelijke, zonder tracking of profilering. Lees waarvoor ze dienen en hoe lang ze blijven.",
   alternates: { canonical: "/cookie-policy" },
 };
 
@@ -34,6 +35,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 export default function CookiePolicy() {
   return (
+    <>
+    <PageJsonLd path="/cookie-policy" name={"Cookiebeleid | fajaede.eu"} description={"Welke cookies en opslag fajaede.eu gebruikt: alleen strikt noodzakelijke, zonder tracking of profilering. Lees waarvoor ze dienen en hoe lang ze blijven."} />
     <main
       style={{
         maxWidth: 960,
@@ -147,5 +150,6 @@ export default function CookiePolicy() {
         </p>
       </Section>
     </main>
+    </>
   );
 }
