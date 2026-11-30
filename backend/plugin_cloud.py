@@ -135,6 +135,45 @@ def _benchmark_store() -> None:
         _store_ready = store.DB_PATH
 
 
+def _cc_backlinks(target: str) -> dict[str, Any] | None:
+    """Common Crawl's referring domains of `target` (count, .nl/.be count, strongest .nl/.be sources);
+    None when the backlink import has not run yet (then nothing is known about single links)."""
+    try:
+        with authority.connect() as conn:
+            if not authority.meta(conn).get("last_backlinks"):
+                return None
+    except sqlite3.Error:
+        return None
+    return backlinks.lookup(target) or {"referring_domains": 0, "referring_local": 0, "top": []}
+
+
+def cc_counted_sources(target: str, sources) -> set[str]:
+    """The sources whose link TO `target` Common Crawl already counts, as precisely as the graph tells us.
+    Common Crawl knowing a site does not mean it saw that site's link to you (it fetches only part of each site):
+    - .nl/.be sources: the graph keeps the number of .nl/.be referrers of `target` and the strongest ones by
+      name. When that list is complete, exactly the listed sources are counted; otherwise a source in the list
+      is counted and an unlisted one only when Common Crawl knows the site (the safe side);
+    - other extensions: only when Common Crawl counts any non-.nl/.be referrer of `target` at all, then by the
+      Bloom filter (the safe side: never counted twice);
+    - backlink import not run yet: the old rule, a source Common Crawl knows is counted."""
+    wanted = {str(s).lower().removeprefix("www.") for s in sources if s}
+    if not wanted:
+        return set()
+    cc = _cc_backlinks(target)
+    if cc is None:
+        return ccdomains.counted_by_common_crawl(wanted)
+    local = {s for s in wanted if s.rsplit(".", 1)[-1] in COVERED_TLDS}
+    other = wanted - local
+    listed = {str(entry.get("domain", "")).lower() for entry in cc.get("top") or []}
+    local_count = int(cc.get("referring_local") or 0)
+    counted = local & listed
+    if local - listed and len(listed) < local_count:      # the list of .nl/.be referrers is not complete
+        counted |= ccdomains.counted_by_common_crawl(local - listed)
+    if other and int(cc.get("referring_domains") or 0) - local_count > 0:
+        counted |= ccdomains.counted_by_common_crawl(other)
+    return counted
+
+
 def own_links(domain: str) -> dict[str, Any] | None:
     """Links to `domain` from the own index, minus sources that are (by now) in the Common Crawl graph:
     those are already in the Common Crawl count. None when the index is not available."""
@@ -144,9 +183,8 @@ def own_links(domain: str) -> dict[str, Any] | None:
             rows = [dict(row) for row in store.own_backlinks(conn, domain)]
     except sqlite3.Error:
         return None
-    # any extension, but never a site Common Crawl already counts (.nl/.be via the ranks, others via the
-    # Bloom filter of the whole graph; without that filter other extensions are left out)
-    in_cc = ccdomains.counted_by_common_crawl(row["source_domain"] for row in rows)
+    # any extension, but never a link Common Crawl already counts (decided per link, see cc_counted_sources)
+    in_cc = cc_counted_sources(domain, (row["source_domain"] for row in rows))
     rows = [row for row in rows if row["source_domain"] not in in_cc]
     return {
         "referring_domains": len(rows),
@@ -224,7 +262,7 @@ async def check_reported_link(url: str, target: str) -> dict[str, Any]:
     local = source.rsplit(".", 1)[-1] in COVERED_TLDS
     if not local and not await asyncio.to_thread(ccdomains.available):
         return {"status": "not_covered", "source": source}       # cannot rule out double counting yet
-    if await asyncio.to_thread(ccdomains.counted_by_common_crawl, [source]):
+    if await asyncio.to_thread(cc_counted_sources, target, [source]):
         return {"status": "in_common_crawl", "source": source}
     origin = f"{parts.scheme}://{parts.netloc}"
     robots = await worker.fetch(f"{origin}/robots.txt", source, max_bytes=500_000, user_agent=SCAN_USER_AGENT)
@@ -383,7 +421,7 @@ def _new_links_per_month(domain: str, now: datetime | None = None) -> list[dict[
     _benchmark_store()
     with store.connect() as conn:
         rows = conn.execute("SELECT source_domain, first_seen_at FROM links WHERE target_domain=?", (domain,)).fetchall()
-    in_cc = ccdomains.counted_by_common_crawl(r["source_domain"] for r in rows)
+    in_cc = cc_counted_sources(domain, (r["source_domain"] for r in rows))
     counts: dict[str, int] = defaultdict(int)
     for row in rows:
         if row["source_domain"] not in in_cc:

@@ -105,5 +105,48 @@ class LinkIndexAllExtensionsTests(unittest.TestCase):
         self.assertEqual([t["domain"] for t in report["top"]], ["partner.de"])
 
 
+class PerLinkCommonCrawlTests(LinkIndexAllExtensionsTests):
+    """Common Crawl knowing a SITE is not the same as Common Crawl counting its LINK to you (it fetches only part
+    of each site). With the backlink import, the decision is made per link."""
+
+    def _with_cc(self, cc):
+        from backend import plugin_cloud
+        return mock.patch.object(plugin_cloud, "_cc_backlinks", return_value=cc)
+
+    def test_known_nl_site_whose_link_cc_did_not_see_is_not_counted(self):
+        from backend import plugin_cloud
+        # as fajaede.nl: Common Crawl counts 2 referring domains, none of them .nl/.be
+        with self._with_cc({"referring_domains": 2, "referring_local": 0, "top": []}):
+            self.assertEqual(plugin_cloud.cc_counted_sources("jij.nl", ["groot.nl"]), set())   # known site, link not in CC
+            self.assertEqual(plugin_cloud.cc_counted_sources("jij.nl", ["bekend.com"]), {"bekend.com"})   # safe side
+
+    def test_complete_list_of_local_referrers_decides_exactly(self):
+        from backend import plugin_cloud
+        with self._with_cc({"referring_domains": 1, "referring_local": 1, "top": [{"domain": "groot.nl", "authority": 80}]}):
+            self.assertEqual(plugin_cloud.cc_counted_sources("jij.nl", ["groot.nl", "sterk.nl"]), {"groot.nl"})
+            self.assertEqual(plugin_cloud.cc_counted_sources("jij.nl", ["bekend.com"]), set())   # no other-extension referrers
+
+    def test_incomplete_list_falls_back_to_the_safe_side(self):
+        from backend import plugin_cloud
+        top = [{"domain": f"site{i}.nl", "authority": 50} for i in range(5)]
+        with self._with_cc({"referring_domains": 9, "referring_local": 9, "top": top}):
+            self.assertEqual(plugin_cloud.cc_counted_sources("jij.nl", ["groot.nl", "onbekend.nl"]), {"groot.nl"})
+
+    def test_without_backlink_import_the_old_rule_stays(self):
+        from backend import plugin_cloud
+        with self._with_cc(None):
+            self.assertEqual(plugin_cloud.cc_counted_sources("jij.nl", ["groot.nl", "stylez.nl"]), {"groot.nl"})
+
+    def test_reported_link_from_known_nl_site_is_added_when_cc_lacks_that_link(self):
+        from backend import plugin_cloud
+        pages = {"https://www.groot.nl/partners": (200, '<a href="https://www.jij.nl/">Jij</a>', "text/html")}
+        with self._with_cc({"referring_domains": 2, "referring_local": 0, "top": []}), \
+                mock.patch.object(worker, "fetch", fake_site(pages)):
+            result = asyncio.run(plugin_cloud.check_reported_link("https://www.groot.nl/partners", "jij.nl"))
+            report = plugin_cloud.own_links("jij.nl")
+        self.assertEqual((result["status"], result["source"]), ("added", "groot.nl"))
+        self.assertEqual([t["domain"] for t in report["top"]], ["groot.nl"])
+
+
 if __name__ == "__main__":
     unittest.main()
