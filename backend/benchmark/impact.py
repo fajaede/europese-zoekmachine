@@ -9,7 +9,7 @@ small JSON file; the site audit uses it to put the issues that matter most for a
 show the evidence ("strong sites in your sector have this on 12% of sites, the others on 31%").
 
 It is correlation, not a guarantee: the audit text says so. An issue only gets an impact when the link is
-statistically clear (z >= 2); otherwise it keeps its normal place.
+statistically clear (z >= 3, as many issue/sector pairs are tested at once); otherwise it keeps its normal place.
 
     python -m backend.benchmark.impact train      # writes the model next to the benchmark database
     python -m backend.benchmark.impact show       # prints the current model
@@ -38,7 +38,8 @@ MIN_PAGES = 3            # fewer ok pages say too little about a site
 STRONG_TOP = 0.25        # strong = top quarter of authority within the sector
 MIN_SITES = 1000         # smallest sector that gets its own model (otherwise the model of all sectors)
 MIN_STRONG = 100
-MIN_Z = 2.0              # an issue gets an impact only when the link is statistically clear
+MIN_Z = 3.0              # an issue gets an impact only when the link is statistically clear; 3, not 2, because
+                         # one training tests ~84 issue/sector pairs (at 2, about two would pass by chance)
 RIDGE = 1.0
 THIN_WORDS = 200
 ALL = "_all"
