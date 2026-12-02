@@ -149,6 +149,7 @@ class TrainAndUseTests(unittest.TestCase):
         first = out["issues"][1]
         self.assertGreater(first["impact"], 0)
         self.assertEqual(first["evidence"]["sector"], "E-commerce")
+        self.assertEqual(first["evidence"]["sector_key"], "ecommerce")   # the plugin translates the sector by key
         self.assertEqual(out["impact_model"]["sites"], 400)
 
     def test_unknown_sector_uses_the_model_of_all_sectors(self):
@@ -157,6 +158,7 @@ class TrainAndUseTests(unittest.TestCase):
         out = impact.annotate({"issues": [{"code": "missing_h1", "severity": "belangrijk"}]}, model, "klein")
         self.assertEqual(out["issues"][0]["impact"], 40)
         self.assertIsNone(out["issues"][0]["evidence"]["sector"])
+        self.assertIsNone(out["issues"][0]["evidence"]["sector_key"])
 
     def test_without_model_the_report_is_unchanged(self):
         report = {"issues": [{"code": "missing_h1", "severity": "belangrijk"}]}

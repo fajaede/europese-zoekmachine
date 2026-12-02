@@ -304,7 +304,7 @@ def annotate(report: dict[str, Any], model: dict[str, Any] | None, category: str
         if info and info["impact"] > 0:
             issue["impact"] = info["impact"]
             issue["evidence"] = {"strong_pct": info["strong_pct"], "other_pct": info["other_pct"],
-                                 "sector": label, "sites": chosen["sites"]}
+                                 "sector": label, "sector_key": key if key != ALL else None, "sites": chosen["sites"]}
     severity = {"kritiek": 0, "belangrijk": 1, "tip": 2}
     # stable sort: issues with the same impact keep the order of the audit's own table
     report["issues"] = sorted(report.get("issues", []), key=lambda i: (severity.get(i["severity"], 3), -i.get("impact", 0)))
