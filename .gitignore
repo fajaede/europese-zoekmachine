@@ -95,6 +95,8 @@ backend/benchmark.db-shm
 backend/authority.db
 backend/authority.db-wal
 backend/authority.db-shm
+backend/impact_model.json
+backend/impact_model.json.tmp
 
 # Common Crawl domain filter (backend/benchmark/ccdomains.py), built on the server
 cc-domains.bloom*

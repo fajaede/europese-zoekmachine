@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from backend.benchmark import rules, store, worker
+from backend.benchmark import impact, rules, store, worker
 from backend.seo_geo_audit import SCAN_TOKEN, SCAN_USER_AGENT, audit_seo_geo
 
 MAX_PAGES_LIMIT = 500
@@ -297,7 +297,17 @@ async def crawl_site(url: str, max_pages: int) -> dict[str, Any]:
     robots_blocked = [e.loc for e in sitemap if parser and not parser.can_fetch(SCAN_TOKEN, e.loc)][:URLS_PER_ISSUE]
     site = {"url": final_url, "sitemap_status": sitemap_status, "sitemap_valid": bool(sitemap_valid),
             "robots_blocked": robots_blocked}
-    return await asyncio.to_thread(build_report, site, pages, link_status)
+    return await asyncio.to_thread(_report_with_impact, site, pages, link_status, domain)
+
+
+def _report_with_impact(site: dict[str, Any], pages: list[dict[str, Any]], link_status: dict[str, int | None],
+                        domain: str) -> dict[str, Any]:
+    """The report, with the issues that matter most for the site's sector first (when a model is trained)."""
+    report = build_report(site, pages, link_status)
+    try:
+        return impact.annotate(report, impact.load(), impact.category_of(domain))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return report                                   # the model is an extra: never let it break an audit
 
 
 # --- jobs -----------------------------------------------------------------------------------
