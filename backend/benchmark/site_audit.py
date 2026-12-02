@@ -312,11 +312,19 @@ def _report_with_impact(site: dict[str, Any], pages: list[dict[str, Any]], link_
 
 # --- jobs -----------------------------------------------------------------------------------
 
+BENCHMARK_TLDS = ("nl", "be")
+
+
 def create_audit(url: str, max_pages: int, owner: str) -> str:
+    """Queue an audit. A .nl/.be site is also put in the benchmark crawl queue (once; known sites are left
+    alone): after FajaedeBot's crawl its sector is known, so its next audit uses the sector's impact model."""
     audit_id = uuid.uuid4().hex
     with store.connect() as conn:
         conn.execute("INSERT INTO site_audits (id, url, max_pages, owner, requested_at) VALUES (?, ?, ?, ?, ?)",
                      (audit_id, url, max(1, min(MAX_PAGES_LIMIT, max_pages)), owner, store.now_iso()))
+        domain = rules.root_domain(url)
+        if domain.rsplit(".", 1)[-1] in BENCHMARK_TLDS:
+            store.add_domains(conn, [{"domain": domain, "priority": 5}], "audit")
     return audit_id
 
 

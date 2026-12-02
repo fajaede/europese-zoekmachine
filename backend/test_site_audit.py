@@ -160,6 +160,20 @@ class JobTests(unittest.TestCase):
         self.patcher.stop()
         self.tmp.cleanup()
 
+    def test_audit_queues_a_new_nl_be_site_for_the_benchmark_crawl(self):
+        site_audit.create_audit("https://www.nieuw.nl/", 50, "psa")
+        site_audit.create_audit("https://shop.example.com/", 50, "psa")          # outside the benchmark
+        with store.connect() as conn:
+            store.add_domains(conn, [{"domain": "bekend.be", "category": "mkb"}], "tranco")
+        site_audit.create_audit("https://bekend.be/", 50, "psa")                 # known: left alone
+        site_audit.create_audit("https://nieuw.nl/contact", 50, "dev:1")         # second audit: no second job
+        with store.connect() as conn:
+            rows = {r["root_domain"]: (r["source"], r["category"]) for r in conn.execute("SELECT * FROM domains")}
+            jobs = conn.execute("SELECT COUNT(*) FROM crawl_jobs j JOIN domains d ON d.id = j.domain_id"
+                                " WHERE d.root_domain = 'nieuw.nl'").fetchone()[0]
+        self.assertEqual(rows, {"nieuw.nl": ("audit", "onbekend"), "bekend.be": ("tranco", "mkb")})
+        self.assertEqual(jobs, 1)
+
     def test_lifecycle_and_owner_isolation(self):
         audit_id = site_audit.create_audit("https://x.nl/", 5000, "dev:1")
         self.assertEqual(site_audit.get_audit(audit_id, "dev:1")["max_pages"], site_audit.MAX_PAGES_LIMIT)
