@@ -1,0 +1,5 @@
+Contact: mailto:info@fajaede.nl
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: nl, en
+Policy: https://www.fajaede.nl/beveiliging/
+Canonical: https://www.fajaede.eu/.well-known/security.txt
