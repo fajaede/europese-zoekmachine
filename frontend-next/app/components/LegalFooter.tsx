@@ -35,6 +35,24 @@ export default function LegalFooter() {
           </Link>
         </nav>
       </div>
+      <nav
+        aria-label="Ook van fajaede"
+        className="mx-auto mt-3 flex max-w-7xl flex-wrap gap-x-5 gap-y-2 border-t border-slate-100 pt-3"
+      >
+        <span className="font-semibold text-slate-700">Ook van fajaede:</span>
+        <a href="https://www.fajaede.nl/" className="hover:text-orange-600">
+          fajaede.nl · FajaedeSEO AI+ voor WordPress
+        </a>
+        <a href="https://psa.fajaede.nl/" className="hover:text-orange-600">
+          psa.fajaede.nl · gratis website-scan
+        </a>
+        <a href="https://fajaede.be/" className="hover:text-orange-600">
+          fajaede.be
+        </a>
+        <a href="https://fajaede.com/" className="hover:text-orange-600">
+          fajaede.com
+        </a>
+      </nav>
     </footer>
   );
 }
