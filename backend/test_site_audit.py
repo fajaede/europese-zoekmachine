@@ -174,6 +174,24 @@ class JobTests(unittest.TestCase):
         self.assertEqual(rows, {"nieuw.nl": ("audit", "onbekend"), "bekend.be": ("tranco", "mkb")})
         self.assertEqual(jobs, 1)
 
+    def test_discover_endpoint_queues_a_scanned_nl_be_site_once(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend.benchmark import routes
+        app = FastAPI()
+        app.include_router(routes.router)
+        with patch.dict(os.environ, {"BENCHMARK_API_KEY": "k"}):
+            client = TestClient(app)
+            post = lambda d, key="k": client.post(f"/api/benchmark/discover?domain={d}", headers={"X-Benchmark-Key": key})
+            self.assertEqual(post("x.nl", key="fout").status_code, 401)
+            first = post("https://www.gescand.nl/pagina").json()
+            again = post("gescand.nl").json()
+            other = post("shop.example.com").json()
+        with store.connect() as conn:
+            rows = {r["root_domain"]: r["source"] for r in conn.execute("SELECT * FROM domains")}
+        self.assertEqual((first, again["queued"], other["queued"]), ({"domain": "gescand.nl", "queued": True}, False, False))
+        self.assertEqual(rows, {"gescand.nl": "scan"})
+
     def test_lifecycle_and_owner_isolation(self):
         audit_id = site_audit.create_audit("https://x.nl/", 5000, "dev:1")
         self.assertEqual(site_audit.get_audit(audit_id, "dev:1")["max_pages"], site_audit.MAX_PAGES_LIMIT)

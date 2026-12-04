@@ -7,6 +7,7 @@ Admin (X-Admin-Key):
   GET  /api/benchmark/queue
   GET  /api/benchmark/index-stats
 psa.fajaede.nl (X-Benchmark-Key = BENCHMARK_API_KEY):
+  POST /api/benchmark/discover?domain=voorbeeld.nl   (a site scanned on psa: queue a new .nl/.be site once)
   GET  /api/benchmark/compare?domain=voorbeeld.nl&psa=82&seo=67&geo=40&ai=50
   GET  /api/benchmark/competitors?domain=voorbeeld.nl&psa=82&seo=67&geo=40&ai=50&limit=3
        (+ "distribution": sites per score 0-100 for overall/psa/seo/geo/ai, groups of 30+;
@@ -27,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from backend.benchmark import authority, backlinks, rules, store, worker
 from backend.benchmark.competitors import find_competitors
+from backend.benchmark.site_audit import BENCHMARK_TLDS
 
 router = APIRouter(prefix="/api/benchmark", tags=["benchmark"])
 
@@ -217,6 +219,23 @@ async def backlink_profile(request: Request, domain: str) -> dict[str, Any]:
         }
 
     return await asyncio.to_thread(_read)
+
+
+@router.post("/discover")
+async def discover(request: Request, domain: str) -> dict[str, Any]:
+    """psa.fajaede.nl calls this after a free scan. A new .nl/.be site is queued for the benchmark crawl once
+    (known sites are left alone, like a site audit does); other TLDs stay outside the benchmark."""
+    _check_key(request, "BENCHMARK_API_KEY", "X-Benchmark-Key")
+    root = rules.root_domain(domain)
+    if not root or "." not in root or root.rsplit(".", 1)[-1] not in BENCHMARK_TLDS:
+        return {"domain": root, "queued": False}
+
+    def _add() -> int:
+        store.init()
+        with store.connect() as conn:
+            return store.add_domains(conn, [{"domain": root, "priority": 5}], "scan")
+
+    return {"domain": root, "queued": bool(await asyncio.to_thread(_add))}
 
 
 @router.get("/compare")
