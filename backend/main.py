@@ -59,6 +59,7 @@ from backend.benchmark import worker as benchmark_worker
 from backend.benchmark.rules import RobotsTxt
 from backend.benchmark.routes import router as benchmark_router
 from backend.benchmark import site_audit as site_audit_runner
+from backend.benchmark import index_feeder
 from backend.benchmark.site_audit_routes import router as site_audit_router
 from backend.web_bot_auth import router as web_bot_auth_router
 from backend.plugin_cloud import router as plugin_cloud_router
@@ -209,12 +210,38 @@ async def lifespan(fastapi_app: FastAPI):
         benchmark_task = asyncio.create_task(benchmark_worker.run_forever())
         print("Benchmark worker gestart.")
 
+    # Index feeder: grows the search index from the benchmark while the search crawler is idle
+    # (INDEX_FEEDER=1 in .env; limits in backend/benchmark/index_feeder.py).
+    async def index_feeder_loop():
+        while True:
+            await asyncio.sleep(600)
+            try:
+                rc, mi = fastapi_app.state.redis_client, fastapi_app.state.meili_index
+                if not rc or not mi or await rc.get("crawler:is_running") or await rc.llen("crawler:pending_sites"):
+                    continue
+                site = await asyncio.to_thread(index_feeder.next_site)
+                if not site:
+                    continue
+                if not await rc.set("crawler:is_running", "1", ex=3600, nx=True):
+                    continue
+                print(f"Index feeder: {site['url']}")
+                await Crawler(mi, rc).run(site["url"], max_pages=index_feeder.settings()["pages"], lock_acquired=True)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                print(f"Index feeder failed: {type(exc).__name__}: {exc}")
+
+    feeder_task = None
+    if os.getenv("INDEX_FEEDER") == "1":
+        feeder_task = asyncio.create_task(index_feeder_loop())
+        print("Index feeder gestart.")
+
     yield
 
     report_task.cancel()
     site_audit_task.cancel()
     if benchmark_task:
         benchmark_task.cancel()
+    if feeder_task:
+        feeder_task.cancel()
 
 
 # Basis FastAPI-app initialisatie

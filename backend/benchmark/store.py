@@ -125,7 +125,8 @@ def connect(path: str | None = None) -> Iterator[sqlite3.Connection]:
 
 # Columns added after the first release: added in place to existing databases (no data loss).
 MIGRATIONS: dict[str, list[tuple[str, str]]] = {
-    "domains": [("fail_count", "INTEGER NOT NULL DEFAULT 0"), ("homepage_hash", "TEXT")],
+    "domains": [("fail_count", "INTEGER NOT NULL DEFAULT 0"), ("homepage_hash", "TEXT"),
+                ("search_fed_at", "TEXT")],   # index_feeder: when the domain went to the search crawler
     "pages": [("content_hash", "TEXT")],
     "crawl_jobs": [("pages_crawled", "INTEGER"), ("pages_unchanged", "INTEGER")],
 }
