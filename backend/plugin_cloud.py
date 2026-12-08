@@ -28,6 +28,11 @@ payload: {"v": 1, "domain": "example.nl", "plan": "free|pro|premium|agency|enter
 
   GET  /api/plugin/history       authority per Common Crawl release, benchmark scores over time and new links
       per month (pro and higher)
+
+  POST /api/plugin/geo-score     {"urls": [location pages], "refresh": false}   (pro and higher; FajaedeAI Geo Pro)
+      Local GEO score (backend/seo_geo_audit.py) of the homepage and up to 5 location pages of the ticket
+      domain, the GEO checks that fail per page and where the homepage stands in its sector (benchmark).
+      Answers are cached for 6 hours; at most 3 fresh scans per site per day.
 """
 
 from __future__ import annotations
@@ -52,8 +57,11 @@ from pydantic import BaseModel, Field
 from backend.benchmark import authority, backlinks, ccdomains, rules, site_audit, store, worker
 from backend.benchmark.competitors import METRICS as COMPETITOR_METRICS, find_competitors
 from backend.benchmark.competitors import overall as competitor_overall
-from backend.benchmark.routes import _latest_rows, add_authority, cohort_label
+from backend.benchmark.routes import _latest_rows, add_authority, cohort_label, compare_scores
+import httpx
+
 from backend.seo_geo_audit import SCAN_TOKEN, SCAN_USER_AGENT, validate_public_url
+from backend.seo_geo_scan import scan_page
 
 router = APIRouter(prefix="/api/plugin", tags=["plugin"])
 
@@ -444,3 +452,109 @@ async def plugin_history(authorization: str | None = Header(default=None)) -> di
     ticket = verify_ticket(authorization)
     _rate_limit(ticket["domain"])
     return await asyncio.to_thread(history_report, ticket["domain"], ticket["plan"])
+
+
+# --- GEO score (FajaedeAI Geo Pro) ------------------------------------------------------------
+
+GEO_MAX_LOCATIONS = 5             # location pages per scan, next to the homepage
+GEO_CACHE_SECONDS = 6 * 3600
+GEO_SCANS_PER_DAY = 3             # fresh scans per site per day (cached answers do not count)
+_geo_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_geo_scans: dict[str, deque] = defaultdict(deque)
+
+
+class GeoScoreRequest(BaseModel):
+    urls: list[str] = Field(default_factory=list, max_length=50)
+    refresh: bool = False
+
+
+def _site_host(host: str) -> str:
+    return host.lower().rstrip(".").removeprefix("www.")
+
+
+def same_site_url(url: str, domain: str) -> str | None:
+    """`url` as a clean https URL when it is a page of `domain` (with or without www), else None."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        return None
+    if port not in (None, 80, 443) or _site_host(parts.hostname) != _site_host(domain):
+        return None
+    path = parts.path or "/"
+    return f"https://{parts.hostname.lower()}{path}" + (f"?{parts.query}" if parts.query else "")
+
+
+def _geo_issues(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"code": c["code"], "label": c["label"], "details": c["details"], "max_points": c["max_points"]}
+            for c in audit.get("issues", {}).get("geo", [])]
+
+
+async def _scan_geo(url: str, domain: str) -> dict[str, Any]:
+    try:
+        audit = await scan_page(url, allowed_domain=domain)
+    except httpx.TimeoutException:
+        return {"url": url, "error": "The page did not respond in time."}
+    except httpx.HTTPStatusError as exc:
+        return {"url": url, "error": f"The page returned HTTP {exc.response.status_code}."}
+    except (httpx.RequestError, ValueError):
+        return {"url": url, "error": "The page could not be fetched."}
+    return {"url": audit.get("url", url), "geo_score": audit["geo_score"], "seo_score": audit["seo_score"],
+            "coverage": audit.get("coverage", {}).get("geo"), "issues": _geo_issues(audit)}
+
+
+def geo_sector(domain: str, geo_score: int) -> dict[str, Any] | None:
+    """Where this GEO score stands among comparable sites (only with a large enough cohort)."""
+    _benchmark_store()
+    rows = _latest_rows()
+    mine = next((row for row in rows if row["root_domain"] == domain), None)
+    if mine is None and domain.rsplit(".", 1)[-1] in COVERED_TLDS:
+        queue_site(domain, "plugin")
+    metric = compare_scores(rows, domain, {"geo": geo_score}, mine["category"] if mine else None)["metrics"].get("geo")
+    if not metric:
+        return None
+    return {key: metric[key] for key in ("percentile", "top_percent", "group_size", "cohort_label")}
+
+
+@router.post("/geo-score")
+async def plugin_geo_score(body: GeoScoreRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    ticket = verify_ticket(authorization)
+    domain, plan = ticket["domain"], ticket["plan"]
+    if plan not in PAID:
+        raise HTTPException(status_code=403, detail="The GEO score is part of FajaedeAI Geo Pro (FajaedeSEO AI+).")
+    _rate_limit(domain)
+    home = f"https://{domain}/"
+    urls, skipped = [home], []
+    for raw in body.urls:
+        clean = same_site_url(raw, domain)
+        if clean is None:
+            skipped.append(raw[:300])
+        elif clean.rstrip("/") != home.rstrip("/") and clean not in urls and len(urls) <= GEO_MAX_LOCATIONS:
+            urls.append(clean)
+    key = domain + "|" + ",".join(sorted(urls))
+    now = time.time()
+    cached = _geo_cache.get(key)
+    if cached and not body.refresh and now - cached[0] < GEO_CACHE_SECONDS:
+        return {**cached[1], "cached": True, "skipped": skipped}
+    try:
+        _rate_limit(domain, now, window=86400, limit=GEO_SCANS_PER_DAY, book=_geo_scans)
+    except HTTPException:
+        if cached:                                   # out of fresh scans: the last answer is still useful
+            return {**cached[1], "cached": True, "quota_reached": True, "skipped": skipped}
+        raise
+
+    pages = list(await asyncio.gather(*(_scan_geo(url, domain) for url in urls)))
+    scores = [page["geo_score"] for page in pages if "geo_score" in page]
+    home_score = pages[0].get("geo_score")
+    report = {
+        "domain": domain, "plan": plan, "scanned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "home_geo_score": home_score,
+        "average_geo_score": round(sum(scores) / len(scores)) if scores else None,
+        "pages": pages,
+        "sector": await asyncio.to_thread(geo_sector, domain, home_score) if home_score is not None else None,
+        "note": "On-page local GEO signals; a higher score correlates with local visibility but guarantees no ranking.",
+    }
+    _geo_cache[key] = (now, report)
+    return {**report, "cached": False, "skipped": skipped}
