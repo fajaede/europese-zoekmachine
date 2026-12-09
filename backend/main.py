@@ -307,6 +307,25 @@ def robots_txt():
 
 
 
+@app.get("/developers/docs", response_class=HTMLResponse)
+async def developer_docs():
+    """Public documentation of the Developer API (static page, no scripts)."""
+    with open(os.path.join(os.path.dirname(__file__), "developer_docs.html"), "r", encoding="utf-8") as f:
+        page = f.read()
+    return HTMLResponse(
+        content=page,
+        headers={
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
 @app.get("/developers", response_class=HTMLResponse)
 async def developer_dashboard():
     """Developer dashboard pagina."""
