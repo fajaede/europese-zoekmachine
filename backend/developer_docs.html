@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>API-documentatie - fajaede Developer API</title>
+<meta name="description" content="Documentatie van de fajaede Developer API: SEO-metadata genereren, SEO- en GEO-audit per URL, site-audit tot 100 pagina's, limieten, foutcodes en voorbeelden in cURL, Python en JavaScript.">
+<link rel="canonical" href="https://api.fajaede.eu/developers/docs">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1f2333; background: #f5f6fb; line-height: 1.6; }
+  header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff; padding: 40px 20px; }
+  header .inner, main, nav.toc { max-width: 980px; margin: 0 auto; }
+  header h1 { margin: 0 0 8px; font-size: 2.1em; }
+  header p { margin: 0; opacity: .92; }
+  header a { color: #fff; }
+  .layout { display: grid; grid-template-columns: 220px 1fr; gap: 32px; max-width: 1200px; margin: 0 auto; padding: 32px 20px 64px; }
+  nav.toc { position: sticky; top: 16px; align-self: start; font-size: .93em; }
+  nav.toc ol { list-style: none; padding: 0; margin: 0; }
+  nav.toc li { margin: 4px 0; }
+  nav.toc a { color: #4a4f6a; text-decoration: none; }
+  nav.toc a:hover { color: #667eea; }
+  main { background: #fff; border-radius: 14px; padding: 36px 40px; box-shadow: 0 4px 24px rgba(30, 35, 80, .08); min-width: 0; }
+  h2 { color: #5a3fa0; margin: 44px 0 12px; padding-top: 8px; border-top: 1px solid #ececf5; font-size: 1.5em; }
+  h2:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+  h3 { margin: 28px 0 8px; font-size: 1.15em; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .9em; background: #f0f1f8; padding: 1px 5px; border-radius: 4px; }
+  pre { background: #1e2033; color: #e6e8f5; padding: 16px 18px; border-radius: 8px; overflow-x: auto; font-size: .88em; line-height: 1.5; }
+  pre code { background: none; padding: 0; color: inherit; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 20px; font-size: .94em; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6e7f0; vertical-align: top; }
+  th { background: #f7f7fc; }
+  .endpoint { display: inline-block; font-family: ui-monospace, Consolas, monospace; font-weight: 600; background: #f0f1f8; border-radius: 6px; padding: 6px 10px; margin: 4px 0 12px; }
+  .m { display: inline-block; min-width: 46px; padding: 1px 6px; margin-right: 6px; border-radius: 4px; color: #fff; font-size: .82em; text-align: center; }
+  .get { background: #2f8f5b; } .post { background: #3b5bdb; }
+  .note { background: #eef2ff; border-left: 4px solid #667eea; padding: 12px 16px; border-radius: 6px; margin: 16px 0; }
+  .warn { background: #fff8e6; border-left: 4px solid #e0a800; padding: 12px 16px; border-radius: 6px; margin: 16px 0; }
+  .tag { display: inline-block; font-size: .78em; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: #ede7fb; color: #5a3fa0; vertical-align: middle; margin-left: 6px; }
+  footer { text-align: center; color: #777; font-size: .9em; padding: 0 20px 40px; }
+  footer a { color: #5a3fa0; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } nav.toc { position: static; } main { padding: 24px 20px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="inner">
+    <h1>Developer API-documentatie</h1>
+    <p>SEO-metadata, SEO/GEO-audits en site-audits via één REST-API. Een API-key haal je gratis op het <a href="/developers">Developer Dashboard</a>.</p>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="toc" aria-label="Inhoud">
+    <ol>
+      <li><a href="#start">Snel starten</a></li>
+      <li><a href="#auth">Authenticatie</a></li>
+      <li><a href="#limieten">Pakketten en limieten</a></li>
+      <li><a href="#fouten">Fouten</a></li>
+      <li><a href="#seo-generate">SEO-metadata genereren</a></li>
+      <li><a href="#seo-geo">SEO- en GEO-audit (1 URL)</a></li>
+      <li><a href="#site-audit">Site-audit</a></li>
+      <li><a href="#usage">Verbruik</a></li>
+      <li><a href="#plans">Pakketten opvragen</a></li>
+      <li><a href="#checkout">Pas kopen</a></li>
+      <li><a href="#registratie">Registratie en key-rotatie</a></li>
+      <li><a href="#voorbeelden">Codevoorbeelden</a></li>
+      <li><a href="#grenzen">Wat de API niet doet</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <h2 id="start">Snel starten</h2>
+    <ol>
+      <li>Registreer op het <a href="/developers">Developer Dashboard</a> met een e-mailadres.</li>
+      <li>Open de link in de bevestigingsmail (geldig 30 minuten) en klik op bevestigen. Je API-key (<code>sk_eu_…</code>) wordt <strong>één keer</strong> getoond: bewaar hem meteen.</li>
+      <li>Stuur je eerste request:</li>
+    </ol>
+<pre><code>curl -X POST https://api.fajaede.eu/api/developers/seo/generate \
+  -H "X-API-Key: $FAJAEDE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"content": "Wij repareren fietsen in Antwerpen, ook op zaterdag.", "language": "nl"}'</code></pre>
+    <p><strong>Basis-URL:</strong> <code>https://api.fajaede.eu</code>. Alle requests gaan over HTTPS; request- en response-bodies zijn JSON (UTF-8).</p>
+
+    <h2 id="auth">Authenticatie</h2>
+    <p>Stuur je key mee in de header <code>X-API-Key</code>. Zonder header krijg je <code>422</code>, met een ongeldige of ingetrokken key <code>401</code>.</p>
+<pre><code>X-API-Key: sk_eu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</code></pre>
+    <div class="warn">
+      <strong>Behandel de key als een wachtwoord.</strong> Gebruik hem alleen server-side (bijvoorbeeld in een environment variable). Zet hem nooit in browser-JavaScript, een publieke repository, screenshots of logs. De API staat geen browser-requests van andere domeinen toe (CORS).
+    </div>
+
+    <h2 id="limieten">Pakketten en limieten</h2>
+    <table>
+      <thead><tr><th>Pakket</th><th>Requests per dag</th><th>Site-audit</th><th>30 dagen</th><th>90 dagen</th></tr></thead>
+      <tbody>
+        <tr><td>Free</td><td>100</td><td>niet beschikbaar</td><td>gratis</td><td>gratis</td></tr>
+        <tr><td>Pro</td><td>2.000</td><td>tot 25 pagina's, 5 audits per dag</td><td>€ 9</td><td>€ 24</td></tr>
+        <tr><td>Premium</td><td>10.000</td><td>tot 100 pagina's, 20 audits per dag</td><td>€ 29</td><td>€ 79</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>Een pas is <strong>prepaid</strong> en wordt <strong>niet automatisch verlengd</strong>. Na afloop val je terug op Free; je key blijft werken.</li>
+      <li>Dezelfde pas opnieuw kopen telt de dagen op. Een upgrade van Pro naar Premium rekent de resterende Pro-dagen naar verhouding om. Downgraden kan pas na afloop van je pas.</li>
+      <li>Requests tellen per kalenderdag (servertijd). Mee tellen: <code>seo/generate</code> en het starten van een site-audit. Niet mee tellen: <code>usage</code>, <code>plans</code> en het opvragen van een audit-status.</li>
+      <li>Op Free deelt iedereen ook een gezamenlijke dagcapaciteit voor AI-generatie. Is die op, dan krijg je <code>503</code>; betaalde passen hebben daar geen last van.</li>
+      <li>Prijzen zijn eindprijzen. fajaede valt onder de vrijstellingsregeling voor kleine ondernemingen: er wordt geen btw gerekend.</li>
+    </ul>
+
+    <h2 id="fouten">Fouten</h2>
+    <p>Fouten hebben de vorm <code>{"detail": "…"}</code>. De tekst is Nederlands en bedoeld voor mensen; programmeer op de HTTP-status.</p>
+    <table>
+      <thead><tr><th>Status</th><th>Betekenis</th></tr></thead>
+      <tbody>
+        <tr><td><code>400</code></td><td>Ongeldige invoer (bijvoorbeeld lege content of een onbekend pakket).</td></tr>
+        <tr><td><code>401</code></td><td>Ongeldige of ingetrokken API-key.</td></tr>
+        <tr><td><code>403</code></td><td>Je pakket geeft geen toegang (site-audit op Free).</td></tr>
+        <tr><td><code>404</code></td><td>Niet gevonden, bijvoorbeeld een audit-ID van een andere key.</td></tr>
+        <tr><td><code>409</code></td><td>Conflict: je hebt nog een hoger pakket lopen.</td></tr>
+        <tr><td><code>422</code></td><td>Validatiefout: veld ontbreekt, verkeerd type, of een URL die niet publiek bereikbaar is. FastAPI geeft dan <code>detail</code> als lijst met de foute velden.</td></tr>
+        <tr><td><code>429</code></td><td>Daglimiet, auditlimiet of te veel pogingen. Probeer het later (de volgende dag voor daglimieten).</td></tr>
+        <tr><td><code>502</code> / <code>504</code></td><td>Een externe partij (de gecontroleerde website of de betaalprovider) gaf een fout of reageerde niet op tijd.</td></tr>
+        <tr><td><code>503</code></td><td>Tijdelijk niet beschikbaar, bijvoorbeeld de gratis AI-capaciteit is op.</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="seo-generate">SEO-metadata genereren</h2>
+    <div class="endpoint"><span class="m post">POST</span>/api/developers/seo/generate</div>
+    <p>Schrijft een titel, meta-omschrijving en trefwoorden voor een tekst. Telt als 1 request.</p>
+    <h3>Body</h3>
+    <table>
+      <thead><tr><th>Veld</th><th>Type</th><th>Uitleg</th></tr></thead>
+      <tbody>
+        <tr><td><code>content</code></td><td>string, verplicht</td><td>De tekst van de pagina, maximaal 10.000 tekens. HTML wordt verwijderd; de eerste 1.000 tekens na opschonen worden gebruikt.</td></tr>
+        <tr><td><code>language</code></td><td>string, standaard <code>nl</code></td><td>Taal van de uitvoer als code, bijvoorbeeld <code>nl</code>, <code>fr</code>, <code>de</code>, <code>en</code> of <code>nl-BE</code>.</td></tr>
+        <tr><td><code>url</code></td><td>string, optioneel</td><td>De URL van de pagina, voor je eigen administratie. Wordt niet opgehaald en heeft geen invloed op de uitvoer.</td></tr>
+      </tbody>
+    </table>
+    <h3>Antwoord <code>200</code></h3>
+<pre><code>{
+  "title": "Fietsenmaker in Antwerpen | Ook op zaterdag open",
+  "meta_description": "Fiets kapot? Wij repareren fietsen in Antwerpen, ook op zaterdag. Snel geholpen, eerlijke prijs.",
+  "keywords": ["fietsenmaker", "Antwerpen", "fietsreparatie", "zaterdag"],
+  "score": 82
+}</code></pre>
+    <ul>
+      <li><code>title</code> heeft hoogstens 60 tekens, <code>meta_description</code> hoogstens 160, <code>keywords</code> hoogstens 8 items.</li>
+      <li><code>score</code> (0–100) is de inschatting van het taalmodel hoe sterk de tekst als SEO-inhoud is. Het is een indicatie, geen meting van posities in Google.</li>
+      <li>Lukt de AI-generatie niet, dan krijg je toch een <code>200</code> met een eenvoudige terugval op basis van je tekst en <code>score</code> 50. Controleer de uitvoer dus voordat je hem publiceert.</li>
+    </ul>
+
+    <h2 id="seo-geo">SEO- en GEO-audit van één URL <span class="tag">geen key nodig</span></h2>
+    <div class="endpoint"><span class="m get">GET</span>/api/benchmark/seo-geo?url=…</div>
+    <p>Haalt één publieke pagina op en geeft twee aparte scores van 0–100: <code>seo_score</code> voor on-page SEO en <code>geo_score</code> voor lokale vindbaarheid. Vergeet niet de URL te coderen (<code>https%3A%2F%2F…</code>). Zonder <code>url</code> krijg je voorbeeldresultaten.</p>
+<pre><code>curl "https://api.fajaede.eu/api/benchmark/seo-geo?url=https%3A%2F%2Fwww.voorbeeld.nl%2F"</code></pre>
+    <h3>Antwoord <code>200</code> (ingekort)</h3>
+<pre><code>{
+  "url": "https://www.voorbeeld.nl/",
+  "seo_score": 90,
+  "geo_score": 66,
+  "seo_geo_score": 78,
+  "response_status": 200,
+  "response_time_ms": 640,
+  "coverage": { "seo": 100, "geo": 100 },
+  "scoring_breakdown": {
+    "seo": [
+      { "code": "title", "label": "Title tag", "passed": true, "points": 10, "max_points": 10,
+        "details": "48 characters; recommended range 10-60." }
+    ],
+    "geo": [
+      { "code": "postal_address", "label": "…", "passed": false, "points": 0, "max_points": 10, "details": "…" }
+    ]
+  },
+  "issues": { "seo": [ … ], "geo": [ … ] },
+  "limitations": [ … ]
+}</code></pre>
+    <ul>
+      <li><code>scoring_breakdown</code> geeft per controle de status, de punten en uitleg. SEO-controles: titel, meta-omschrijving, koppen, inhoud, canonical, indexeerbaarheid, gestructureerde data, alt-teksten, mobiel/taal en meer. GEO-controles: <code>local_business_schema</code>, <code>postal_address</code>, <code>business_phone</code>, <code>map</code>, <code>coordinates</code>, <code>service_area</code>, <code>business_identity</code>, <code>reviews</code>, <code>nap_markup</code>.</li>
+      <li><code>issues</code> bevat alleen de mislukte controles, per soort; <code>limitations</code> zegt wat de audit niet kon controleren.</li>
+      <li><code>coverage</code> zegt welk deel van de controles echt kon worden uitgevoerd.</li>
+      <li><code>seo_geo_score</code> is het gemiddelde van beide en blijft bestaan voor oudere clients.</li>
+      <li>De API weigert privé- of lokale adressen, niet-standaard poorten en doorverwijzingen naar niet-publieke adressen (<code>400</code>). Reageert de site niet of met een fout, dan krijg je <code>504</code> of <code>502</code>.</li>
+    </ul>
+
+    <h2 id="site-audit">Site-audit <span class="tag">Pro en Premium</span></h2>
+    <p>Controleert tot 25 (Pro) of 100 (Premium) pagina's van één site op site-brede problemen. De audit loopt op de achtergrond: je start hem en vraagt daarna de status op. Een audit duurt meestal 1 tot 3 minuten. Onze crawler heet <code>FajaedeScan</code> en volgt robots.txt.</p>
+
+    <h3>Starten</h3>
+    <div class="endpoint"><span class="m post">POST</span>/api/developers/site-audit</div>
+    <table>
+      <thead><tr><th>Veld</th><th>Type</th><th>Uitleg</th></tr></thead>
+      <tbody>
+        <tr><td><code>url</code></td><td>string, verplicht</td><td>De startpagina, meestal de homepage.</td></tr>
+        <tr><td><code>max_pages</code></td><td>integer, optioneel</td><td>1–100. Standaard en maximum is het maximum van je pakket.</td></tr>
+      </tbody>
+    </table>
+<pre><code>// 202 Accepted
+{ "id": "3f9c…", "status": "queued", "max_pages": 25, "poll": "/api/developers/site-audit/3f9c…" }</code></pre>
+    <p>Telt als 1 request en als 1 audit van je dagtegoed.</p>
+
+    <h3>Status en resultaat</h3>
+    <div class="endpoint"><span class="m get">GET</span>/api/developers/site-audit/{id}</div>
+    <p>Vraag elke 10 tot 15 seconden de status op. <code>status</code> is <code>queued</code>, <code>running</code>, <code>done</code> of <code>failed</code>. Bij <code>failed</code> staat de reden in <code>error</code>. Je ziet alleen audits die met je eigen key zijn gestart.</p>
+<pre><code>{
+  "id": "3f9c…",
+  "url": "https://www.voorbeeld.nl/",
+  "max_pages": 25,
+  "status": "done",
+  "requested_at": "2026-12-09T10:12:03+00:00",
+  "finished_at": "2026-12-09T10:13:41+00:00",
+  "error": null,
+  "result": {
+    "url": "https://www.voorbeeld.nl/",
+    "score": 84,
+    "summary": {
+      "pages_crawled": 25, "pages_ok": 24, "average_response_ms": 512,
+      "issues": { "kritiek": 2, "belangrijk": 7, "tip": 11 }
+    },
+    "issues": [
+      { "code": "broken_link", "severity": "kritiek", "title": "Gebroken interne links",
+        "explanation": "…", "count": 2,
+        "urls": ["https://www.voorbeeld.nl/a → /oude-pagina"] }
+    ],
+    "pages": [
+      { "url": "https://www.voorbeeld.nl/", "status": 200, "title": "…", "word_count": 812,
+        "seo_score": 92, "response_ms": 430, "issues": ["title_length"] }
+    ]
+  }
+}</code></pre>
+    <ul>
+      <li><code>score</code> is het gemiddelde van de SEO-scores per pagina; de homepage telt dubbel.</li>
+      <li><code>issues</code> staat op ernst gesorteerd (<code>kritiek</code>, <code>belangrijk</code>, <code>tip</code>) met per issue tot 500 URL's. Bij links staat de bron en het doel als <code>bron → doel</code>.</li>
+    </ul>
+    <h3>Issue-codes</h3>
+    <table>
+      <thead><tr><th>Code</th><th>Ernst</th><th>Betekenis</th></tr></thead>
+      <tbody>
+        <tr><td><code>http_error</code></td><td>kritiek</td><td>Pagina's met een foutcode</td></tr>
+        <tr><td><code>broken_link</code></td><td>kritiek</td><td>Gebroken interne links</td></tr>
+        <tr><td><code>home_noindex</code></td><td>kritiek</td><td>Homepage niet indexeerbaar</td></tr>
+        <tr><td><code>missing_title</code></td><td>belangrijk</td><td>Ontbrekende paginatitel</td></tr>
+        <tr><td><code>duplicate_title</code></td><td>belangrijk</td><td>Dubbele paginatitels</td></tr>
+        <tr><td><code>missing_description</code></td><td>belangrijk</td><td>Ontbrekende meta-omschrijving</td></tr>
+        <tr><td><code>duplicate_description</code></td><td>belangrijk</td><td>Dubbele meta-omschrijvingen</td></tr>
+        <tr><td><code>noindex</code></td><td>belangrijk</td><td>Pagina's met noindex</td></tr>
+        <tr><td><code>canonical_elsewhere</code></td><td>belangrijk</td><td>Canonical wijst naar een andere pagina</td></tr>
+        <tr><td><code>duplicate_content</code></td><td>belangrijk</td><td>Dubbele inhoud</td></tr>
+        <tr><td><code>thin_content</code></td><td>belangrijk</td><td>Weinig inhoud</td></tr>
+        <tr><td><code>redirect_link</code></td><td>belangrijk</td><td>Interne links naar doorverwijzingen</td></tr>
+        <tr><td><code>sitemap_problem</code></td><td>belangrijk</td><td>Sitemap ontbreekt of is ongeldig</td></tr>
+        <tr><td><code>slow_page</code></td><td>belangrijk</td><td>Trage pagina's</td></tr>
+        <tr><td><code>robots_blocked</code></td><td>tip</td><td>Door robots.txt geblokkeerde sitemap-pagina's</td></tr>
+        <tr><td><code>title_length</code></td><td>tip</td><td>Titel te kort of te lang</td></tr>
+        <tr><td><code>image_alt</code>, <code>mobile_language</code>, <code>no_structured_data</code></td><td>tip</td><td>Alt-teksten, viewport/taal en gestructureerde data per pagina</td></tr>
+      </tbody>
+    </table>
+    <p>Er kunnen later codes bijkomen. Laat je code onbekende codes netjes tonen in plaats van te falen.</p>
+
+    <h2 id="usage">Verbruik</h2>
+    <div class="endpoint"><span class="m get">GET</span>/api/developers/usage</div>
+<pre><code>{
+  "email": "jij@voorbeeld.nl",
+  "project_name": "Mijn project",
+  "daily_limit": 2000,
+  "requests_today": 37,
+  "total_requests": 1204,
+  "created_at": "2026-11-12 09:30:00",
+  "plan": "pro",
+  "plan_expires_at": 1767225600
+}</code></pre>
+    <p><code>plan</code> is <code>free</code>, <code>pro</code> of <code>premium</code>. <code>plan_expires_at</code> is een Unix-tijdstempel in seconden, of <code>null</code> op Free.</p>
+
+    <h2 id="plans">Pakketten opvragen</h2>
+    <div class="endpoint"><span class="m get">GET</span>/api/developers/plans</div>
+    <p>Geen key nodig. Geeft de actuele limieten en prijzen; gebruik dit in plaats van bedragen in je code vast te zetten.</p>
+<pre><code>{
+  "plans": {
+    "free":    { "name": "Free",    "daily_limit": 100,   "prices": {} },
+    "pro":     { "name": "Pro",     "daily_limit": 2000,  "prices": { "30": "9.00",  "90": "24.00" } },
+    "premium": { "name": "Premium", "daily_limit": 10000, "prices": { "30": "29.00", "90": "79.00" } }
+  },
+  "auto_renew": false,
+  "terms_version": "2026-11-12"
+}</code></pre>
+
+    <h2 id="checkout">Pas kopen</h2>
+    <div class="endpoint"><span class="m post">POST</span>/api/developers/checkout</div>
+    <p>Het eenvoudigst koop je een pas op het <a href="/developers">Developer Dashboard</a>. Via de API werkt het zo:</p>
+    <table>
+      <thead><tr><th>Veld</th><th>Type</th><th>Uitleg</th></tr></thead>
+      <tbody>
+        <tr><td><code>plan</code></td><td><code>"pro"</code> of <code>"premium"</code></td><td>Verplicht.</td></tr>
+        <tr><td><code>days</code></td><td><code>30</code> of <code>90</code></td><td>Verplicht.</td></tr>
+        <tr><td><code>accept_terms</code></td><td>boolean</td><td>Moet <code>true</code> zijn: akkoord met de <a href="https://fajaede.eu/algemene-voorwaarden">algemene voorwaarden</a>.</td></tr>
+        <tr><td><code>immediate_start</code></td><td>boolean</td><td>Moet <code>true</code> zijn: je vraagt uitdrukkelijk om directe start van de pas.</td></tr>
+        <tr><td><code>business</code></td><td>boolean</td><td>Optioneel. Met <code>true</code> zijn <code>company_name</code>, <code>company_address</code> en <code>vat_number</code> (EU-btw-nummer, bijvoorbeeld <code>BE0123456789</code>) verplicht; die komen op je factuur.</td></tr>
+      </tbody>
+    </table>
+<pre><code>// 200
+{ "checkout_url": "https://www.mollie.com/checkout/…" }</code></pre>
+    <p>Stuur de koper naar <code>checkout_url</code>. Na een geslaagde betaling (via Mollie) wordt de pas automatisch op je key gezet; controleer dat met <code>GET /api/developers/usage</code>. Maximaal 10 betaalpogingen per key per uur.</p>
+
+    <h2 id="registratie">Registratie en key-rotatie</h2>
+    <p>Registreren gaat via het <a href="/developers">Developer Dashboard</a> (met een captcha tegen spam). Achter de schermen:</p>
+    <ul>
+      <li><code>POST /api/developers/register</code> met <code>email</code> en optioneel <code>project_name</code> geeft altijd <code>202</code> met dezelfde tekst, of het adres nu nieuw is of niet. Wegwerpadressen worden geweigerd.</li>
+      <li>De link in de mail opent een bevestigingspagina. Pas de knop daarop maakt de key aan; de link verloopt na 30 minuten en werkt één keer.</li>
+      <li><strong>Key kwijt of gelekt?</strong> Registreer opnieuw met hetzelfde e-mailadres. Na bevestiging krijg je een nieuwe key en werkt de oude meteen niet meer. Je pas en de resterende dagen blijven behouden.</li>
+    </ul>
+
+    <h2 id="voorbeelden">Codevoorbeelden</h2>
+    <h3>Python</h3>
+<pre><code>import os
+import requests
+
+API = "https://api.fajaede.eu"
+HEADERS = {"X-API-Key": os.environ["FAJAEDE_API_KEY"]}
+
+r = requests.post(f"{API}/api/developers/seo/generate", headers=HEADERS, timeout=30,
+                  json={"content": "Wij repareren fietsen in Antwerpen.", "language": "nl"})
+r.raise_for_status()
+seo = r.json()
+print(seo["title"], seo["meta_description"], sep="\n")</code></pre>
+
+    <h3>JavaScript (Node.js 18+, server-side)</h3>
+<pre><code>const API = "https://api.fajaede.eu";
+const headers = { "X-API-Key": process.env.FAJAEDE_API_KEY, "Content-Type": "application/json" };
+
+const res = await fetch(`${API}/api/developers/seo/generate`, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ content: "Wij repareren fietsen in Antwerpen.", language: "nl" }),
+});
+if (!res.ok) throw new Error(`${res.status}: ${(await res.json()).detail}`);
+const seo = await res.json();
+console.log(seo.title);</code></pre>
+
+    <h3>Site-audit starten en wachten (Python)</h3>
+<pre><code>import os, time, requests
+
+API = "https://api.fajaede.eu"
+HEADERS = {"X-API-Key": os.environ["FAJAEDE_API_KEY"]}
+
+start = requests.post(f"{API}/api/developers/site-audit", headers=HEADERS, timeout=30,
+                      json={"url": "https://www.voorbeeld.nl/"})
+start.raise_for_status()
+poll = API + start.json()["poll"]
+
+while True:
+    audit = requests.get(poll, headers=HEADERS, timeout=30).json()
+    if audit["status"] in ("done", "failed"):
+        break
+    time.sleep(15)
+
+if audit["status"] == "done":
+    result = audit["result"]
+    print("Score:", result["score"])
+    for issue in result["issues"]:
+        print(f'{issue["severity"]:10} {issue["count"]:4}  {issue["title"]}')
+else:
+    print("Audit mislukt:", audit["error"])</code></pre>
+
+    <h3>Bij 429 even wachten</h3>
+<pre><code>r = requests.post(url, headers=HEADERS, json=body, timeout=30)
+if r.status_code == 429:
+    # daglimiet of auditlimiet bereikt: niet in een lus opnieuw proberen
+    print(r.json()["detail"])</code></pre>
+
+    <h2 id="grenzen">Wat de API niet doet</h2>
+    <ul>
+      <li>De audits zijn <strong>on-page</strong>: ze kijken naar de HTML van je pagina's. Ze controleren geen Google Business Profile, externe bedrijfsvermeldingen, zoekposities of echte Core Web Vitals.</li>
+      <li>Scores zijn hulpmiddelen om problemen te vinden. Een hoge score is geen garantie op betere posities in Google of in AI-antwoorden.</li>
+      <li>AI-teksten uit <code>seo/generate</code> zijn suggesties: lees ze na voordat je ze publiceert.</li>
+    </ul>
+    <div class="note">Vragen of iets onduidelijk? Mail naar het adres op <a href="https://fajaede.eu">fajaede.eu</a>. De machineleesbare OpenAPI-beschrijving van alle endpoints staat op <a href="/docs">/docs</a>.</div>
+  </main>
+</div>
+
+<footer>
+  <a href="/developers">Developer Dashboard</a> · <a href="https://fajaede.eu">fajaede.eu</a> · <a href="https://fajaede.eu/algemene-voorwaarden">Algemene voorwaarden</a> · <a href="https://fajaede.eu/privacy-policy">Privacybeleid</a>
+</footer>
+</body>
+</html>
