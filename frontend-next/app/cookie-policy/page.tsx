@@ -103,7 +103,7 @@ export default function CookiePolicy() {
                 </td>
                 <td style={cellStyle}>Alleen nadat u met de Website Builder een website genereert</td>
                 <td style={cellStyle}>
-                  Uw laatste vijf gegenereerde websites bewaren, zodat u ze na het vernieuwen of later terugkomen nog heeft.
+                  Uw laatste vijf gegenereerde websites bewaren, met de eigen foto&apos;s en het logo die u eraan toevoegt, zodat u ze na het vernieuwen of later terugkomen nog heeft.
                   Staat alleen in uw eigen browser en wordt niet naar ons verstuurd. U verwijdert een website met het kruisje
                   bij &quot;Mijn websites&quot;, of alles door de sitegegevens van fajaede.eu in uw browser te wissen.
                 </td>

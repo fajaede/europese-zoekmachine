@@ -1,8 +1,10 @@
 // app/builder/page.tsx
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import ImagePanel from './ImagePanel';
+import { applyEdits, dataUrlBytes, makeZip, type SiteEdits } from './site-images';
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '';
 const TURNSTILE_SCRIPT_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
@@ -66,7 +68,10 @@ type SavedSite = {
   created_at: string;
   label: string;
   result: BuilderResponse;
+  edits?: SiteEdits;
 };
+
+const NO_EDITS: SiteEdits = { images: {} };
 
 function readSavedSites(): SavedSite[] {
   try {
@@ -189,6 +194,10 @@ export default function BuilderPage() {
   const [copyError, setCopyError] = useState(false);
   const [savedSites, setSavedSites] = useState<SavedSite[]>([]);
   const [activeSiteId, setActiveSiteId] = useState<string | null>(null);
+  const [edits, setEdits] = useState<SiteEdits>(NO_EDITS);
+  const [storageWarning, setStorageWarning] = useState(false);
+  // the page as shown and downloaded: the generated HTML with the visitor's own photos and logo
+  const displayHtml = useMemo(() => (result ? applyEdits(result.html, edits).html : ''), [result, edits]);
   const copyTimerRef = useRef<number | null>(null);
 
   // Restore the sites kept in this browser; the newest opens again after a reload.
@@ -202,6 +211,7 @@ export default function BuilderPage() {
       if (sites.length > 0) {
         setResult((current) => current ?? sites[0].result);
         setActiveSiteId((current) => current ?? sites[0].id);
+        setEdits(sites[0].edits ?? NO_EDITS);
       }
     });
     return () => {
@@ -213,7 +223,7 @@ export default function BuilderPage() {
   async function copyHtml() {
     if (!result) return;
     try {
-      await navigator.clipboard.writeText(result.html);
+      await navigator.clipboard.writeText(displayHtml);
       setCopyError(false);
       setCopied(true);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
@@ -224,18 +234,49 @@ export default function BuilderPage() {
     }
   }
 
-  function downloadHtml() {
-    if (!result) return;
+  function downloadName(): string {
     const active = savedSites.find((site) => site.id === activeSiteId);
-    const blob = new Blob([result.html], { type: 'text/html;charset=utf-8' });
+    return fileSlug(active?.label || industry || siteType);
+  }
+
+  function saveBlob(blob: Blob, name: string) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${fileSlug(active?.label || industry || siteType)}.html`;
+    link.download = name;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadHtml() {
+    if (!result) return;
+    saveBlob(new Blob([displayHtml], { type: 'text/html;charset=utf-8' }), `${downloadName()}.html`);
+  }
+
+  function downloadZip() {
+    if (!result) return;
+    const { html, files } = applyEdits(result.html, edits, 'files');
+    const zip = makeZip([
+      { name: 'index.html', data: new TextEncoder().encode(html) },
+      ...files.map((file) => ({ name: file.name, data: dataUrlBytes(file.dataUrl) })),
+    ]);
+    saveBlob(zip, `${downloadName()}.zip`);
+  }
+
+  function changeEdits(next: SiteEdits) {
+    setEdits(next);
+    if (!activeSiteId) {
+      setStorageWarning(true);
+      return;
+    }
+    const stored = writeSavedSites(
+      readSavedSites().map((site) => (site.id === activeSiteId ? { ...site, edits: next } : site)),
+    );
+    setSavedSites(stored);
+    const kept = stored.find((site) => site.id === activeSiteId);
+    setStorageWarning(!kept || JSON.stringify(kept.edits ?? NO_EDITS) !== JSON.stringify(next));
   }
 
   function saveSite(generated: BuilderResponse) {
@@ -248,11 +289,15 @@ export default function BuilderPage() {
     };
     setSavedSites(writeSavedSites([site, ...readSavedSites()]));
     setActiveSiteId(site.id);
+    setEdits(NO_EDITS);
+    setStorageWarning(false);
   }
 
   function openSite(site: SavedSite) {
     setResult(site.result);
     setActiveSiteId(site.id);
+    setEdits(site.edits ?? NO_EDITS);
+    setStorageWarning(false);
     setCopied(false);
     setCopyError(false);
   }
@@ -263,6 +308,8 @@ export default function BuilderPage() {
     if (id === activeSiteId) {
       setResult(remaining[0]?.result ?? null);
       setActiveSiteId(remaining[0]?.id ?? null);
+      setEdits(remaining[0]?.edits ?? NO_EDITS);
+      setStorageWarning(false);
     }
   }
 
@@ -985,7 +1032,7 @@ export default function BuilderPage() {
                     {viewMode === 'preview' && (
                       <iframe
                         title="Website preview"
-                        srcDoc={result.html}
+                        srcDoc={displayHtml}
                         sandbox=""
                         className="w-full h-full border-none bg-white"
                       />
@@ -1008,7 +1055,7 @@ export default function BuilderPage() {
                           {copied ? 'Gekopieerd' : 'Kopieer'}
                         </button>
                         <pre className="w-full h-full bg-slate-950 text-slate-200 p-6 pt-14 overflow-auto text-xs md:text-sm font-mono leading-relaxed select-text">
-                          <code>{result.html}</code>
+                          <code>{displayHtml}</code>
                         </pre>
                       </div>
                     )}
@@ -1024,6 +1071,15 @@ export default function BuilderPage() {
                 )}
               </div>
             </div>
+            {result && (
+              <ImagePanel
+                html={result.html}
+                edits={edits}
+                onChange={changeEdits}
+                onDownloadZip={downloadZip}
+                storageWarning={storageWarning}
+              />
+            )}
           </div>
 
         </div>
