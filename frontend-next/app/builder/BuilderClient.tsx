@@ -57,6 +57,84 @@ type BuilderResponse = {
   validation_report: Record<string, unknown>;
 };
 
+// Generated sites stay in this browser only (localStorage), never on our server.
+const SAVED_SITES_KEY = 'fajaede-builder-sites-v1';
+const MAX_SAVED_SITES = 5;
+
+type SavedSite = {
+  id: string;
+  created_at: string;
+  label: string;
+  result: BuilderResponse;
+};
+
+function readSavedSites(): SavedSite[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_SITES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (site): site is SavedSite =>
+        typeof site?.id === 'string' && typeof site?.label === 'string' && typeof site?.result?.html === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Saves the list; when the browser is full, the oldest sites are dropped until it fits. */
+function writeSavedSites(sites: SavedSite[]): SavedSite[] {
+  let list = sites.slice(0, MAX_SAVED_SITES);
+  while (list.length > 0) {
+    try {
+      window.localStorage.setItem(SAVED_SITES_KEY, JSON.stringify(list));
+      return list;
+    } catch {
+      list = list.slice(0, -1);
+    }
+  }
+  try {
+    window.localStorage.removeItem(SAVED_SITES_KEY);
+  } catch {
+    // storage blocked (private mode or settings): nothing is kept
+  }
+  return [];
+}
+
+function fileSlug(text: string): string {
+  const slug = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return slug || 'website';
+}
+
+function CopyIcon({ done }: { done: boolean }) {
+  return done ? (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M12 15V3" />
+    </svg>
+  );
+}
+
 type BuilderAccount = {
   authenticated: boolean;
   email?: string;
@@ -107,6 +185,86 @@ export default function BuilderPage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BuilderResponse | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'html' | 'brief'>('preview');
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const [savedSites, setSavedSites] = useState<SavedSite[]>([]);
+  const [activeSiteId, setActiveSiteId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  // Restore the sites kept in this browser; the newest opens again after a reload.
+  useEffect(() => {
+    let cancelled = false;
+    // read after the first render: localStorage does not exist during server rendering
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const sites = readSavedSites();
+      setSavedSites(sites);
+      if (sites.length > 0) {
+        setResult((current) => current ?? sites[0].result);
+        setActiveSiteId((current) => current ?? sites[0].id);
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  async function copyHtml() {
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(result.html);
+      setCopyError(false);
+      setCopied(true);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+      setCopyError(true);
+    }
+  }
+
+  function downloadHtml() {
+    if (!result) return;
+    const active = savedSites.find((site) => site.id === activeSiteId);
+    const blob = new Blob([result.html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${fileSlug(active?.label || industry || siteType)}.html`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function saveSite(generated: BuilderResponse) {
+    const label = industry.trim() || siteType.replace(/_/g, ' ');
+    const site: SavedSite = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      created_at: new Date().toISOString(),
+      label,
+      result: generated,
+    };
+    setSavedSites(writeSavedSites([site, ...readSavedSites()]));
+    setActiveSiteId(site.id);
+  }
+
+  function openSite(site: SavedSite) {
+    setResult(site.result);
+    setActiveSiteId(site.id);
+    setCopied(false);
+    setCopyError(false);
+  }
+
+  function deleteSite(id: string) {
+    const remaining = writeSavedSites(readSavedSites().filter((site) => site.id !== id));
+    setSavedSites(remaining);
+    if (id === activeSiteId) {
+      setResult(remaining[0]?.result ?? null);
+      setActiveSiteId(remaining[0]?.id ?? null);
+    }
+  }
 
   async function refreshAccount(): Promise<BuilderAccount> {
     const response = await fetch('/api/builder/account', { cache: 'no-store' });
@@ -313,6 +471,9 @@ export default function BuilderPage() {
       }
 
       setResult(data as BuilderResponse);
+      saveSite(data as BuilderResponse);
+      setCopied(false);
+      setCopyError(false);
       await refreshAccount();
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -352,21 +513,25 @@ export default function BuilderPage() {
               </p>
             </div>
             {result && (
-              <button
-                onClick={() => {
-                  if (result) {
-                    navigator.clipboard.writeText(result.html);
-                    alert('HTML broncode gekopieerd naar klembord!');
-                  }
-                }}
-                className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 rounded-full text-sm font-semibold transition-all shadow-sm cursor-pointer self-start md:self-end"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                Kopieer HTML
-              </button>
+              <div className="flex flex-wrap gap-2 self-start md:self-end">
+                <button
+                  type="button"
+                  onClick={() => void copyHtml()}
+                  aria-live="polite"
+                  className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 rounded-full text-sm font-semibold transition-all shadow-sm cursor-pointer"
+                >
+                  <CopyIcon done={copied} />
+                  {copied ? 'Gekopieerd' : 'Kopieer HTML'}
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadHtml}
+                  className="inline-flex items-center gap-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-5 py-2.5 rounded-full text-sm font-semibold transition-all shadow-sm cursor-pointer"
+                >
+                  <DownloadIcon />
+                  Download .html
+                </button>
+              </div>
             )}
           </div>
         </header>
@@ -672,7 +837,7 @@ export default function BuilderPage() {
                   )}
                 </button>
                 <p className="text-center text-xs leading-relaxed text-slate-500">
-                  Je tegoed wordt pas afgeschreven als de generatie slaagt. Je kunt de HTML daarna bekijken en kopiëren.
+                  Je tegoed wordt pas afgeschreven als de generatie slaagt. Je kunt de HTML daarna bekijken, kopiëren en downloaden; je laatste {MAX_SAVED_SITES} websites blijven in deze browser bewaard.
                 </p>
               </div>
             </form>
@@ -734,6 +899,52 @@ export default function BuilderPage() {
               </ul>
             )}
 
+            {copyError && (
+              <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                Kopiëren lukte niet in deze browser. Gebruik &quot;Download .html&quot; of selecteer de code in het tabblad HTML Code.
+              </p>
+            )}
+            {savedSites.length > 0 && (
+              <div className="mb-4 rounded-2xl border border-slate-200 bg-white/80 px-4 py-3">
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-800">Mijn websites</h2>
+                  <p className="text-xs text-slate-500">
+                    Alleen in deze browser bewaard (laatste {MAX_SAVED_SITES}), niet op onze server.
+                  </p>
+                </div>
+                <ul className="flex flex-wrap gap-2">
+                  {savedSites.map((site) => (
+                    <li
+                      key={site.id}
+                      className={`flex items-center rounded-full border text-xs font-semibold ${
+                        site.id === activeSiteId ? 'border-orange-400 bg-orange-50 text-orange-800' : 'border-slate-200 bg-white text-slate-700'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openSite(site)}
+                        aria-current={site.id === activeSiteId ? 'true' : undefined}
+                        className="py-1.5 pl-3 pr-2 cursor-pointer"
+                      >
+                        {site.label}
+                        <span className="ml-1.5 font-normal text-slate-500">
+                          {new Date(site.created_at).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSite(site.id)}
+                        aria-label={`Verwijder ${site.label}`}
+                        title="Verwijderen uit deze browser"
+                        className="rounded-full py-1.5 pl-1 pr-3 text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {/* Browser Preview Window */}
             <div className="w-full bg-slate-900 border border-slate-200/80 rounded-2xl overflow-hidden shadow-lg flex flex-col h-[75vh] min-h-150">
               {/* Browser Header Bar */}
@@ -781,9 +992,25 @@ export default function BuilderPage() {
                     )}
                     {/* Active Code View */}
                     {viewMode === 'html' && (
-                      <pre className="w-full h-full bg-slate-950 text-slate-200 p-6 overflow-auto text-xs md:text-sm font-mono leading-relaxed select-text">
-                        <code>{result.html}</code>
-                      </pre>
+                      <div className="relative w-full h-full">
+                        <button
+                          type="button"
+                          onClick={() => void copyHtml()}
+                          aria-label={copied ? 'HTML gekopieerd' : 'Kopieer HTML'}
+                          title={copied ? 'Gekopieerd' : 'Kopieer HTML'}
+                          className={`absolute top-3 right-5 z-10 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                            copied
+                              ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300'
+                              : 'border-slate-600 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                          }`}
+                        >
+                          <CopyIcon done={copied} />
+                          {copied ? 'Gekopieerd' : 'Kopieer'}
+                        </button>
+                        <pre className="w-full h-full bg-slate-950 text-slate-200 p-6 pt-14 overflow-auto text-xs md:text-sm font-mono leading-relaxed select-text">
+                          <code>{result.html}</code>
+                        </pre>
+                      </div>
                     )}
                     {/* Active Briefing View */}
                     {viewMode === 'brief' && (

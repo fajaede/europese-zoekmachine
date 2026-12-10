@@ -32,7 +32,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     {
       url: `${baseUrl}/cookie-policy`,
-      lastModified: "2026-11-12",
+      lastModified: "2026-12-10",
       changeFrequency: "monthly",
       priority: 0.8,
     },

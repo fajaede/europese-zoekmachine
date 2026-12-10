@@ -55,7 +55,7 @@ export default function CookiePolicy() {
       </Link>
       <h1 style={{ fontSize: 32, margin: "0 0 12px", color: "#1e293b" }}>Cookiebeleid voor fajaede.eu</h1>
       <p style={{ color: "#64748b", marginTop: 0 }}>
-        <strong>Laatst bijgewerkt:</strong> 12 november 2026
+        <strong>Laatst bijgewerkt:</strong> 10 december 2026
       </p>
 
       <Section title="1. Kort samengevat">
@@ -97,11 +97,24 @@ export default function CookiePolicy() {
                 <td style={cellStyle}>30 dagen, of tot u zich afmeldt</td>
                 <td style={cellStyle}>Strikt noodzakelijk, eigen cookie</td>
               </tr>
+              <tr>
+                <td style={cellStyle}>
+                  <code>fajaede-builder-sites-v1</code> (localStorage)
+                </td>
+                <td style={cellStyle}>Alleen nadat u met de Website Builder een website genereert</td>
+                <td style={cellStyle}>
+                  Uw laatste vijf gegenereerde websites bewaren, zodat u ze na het vernieuwen of later terugkomen nog heeft.
+                  Staat alleen in uw eigen browser en wordt niet naar ons verstuurd. U verwijdert een website met het kruisje
+                  bij &quot;Mijn websites&quot;, of alles door de sitegegevens van fajaede.eu in uw browser te wissen.
+                </td>
+                <td style={cellStyle}>Tot u het verwijdert</td>
+                <td style={cellStyle}>Strikt noodzakelijk voor een door u gevraagde functie, eigen opslag</td>
+              </tr>
             </tbody>
           </table>
         </div>
         <p>
-          Wij gebruiken geen <code>localStorage</code>, <code>sessionStorage</code> of vergelijkbare opslag. Uw zoekopdracht,
+          Buiten de Builder-opslag hierboven gebruiken wij geen <code>localStorage</code>, <code>sessionStorage</code> of vergelijkbare opslag. Uw zoekopdracht,
           gekozen tabblad en het gesprek met de AI staan alleen in het werkgeheugen van de pagina en verdwijnen zodra u
           het tabblad sluit of vernieuwt.
         </p>
