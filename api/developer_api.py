@@ -29,6 +29,23 @@ MOLLIE_API_BASE = "https://api.mollie.com/v2"
 TERMS_VERSION = "2026-11-12"
 FREE_DAILY_LIMIT = 100
 
+# What a developer says they want to use the API for (optional checkboxes at registration). Only these keys are
+# stored; the counts tell which endpoints to build next. Some are not in the API yet on purpose.
+INTERESTS = {
+    "seo_generate": "SEO-teksten genereren",
+    "seo_geo_audit": "SEO/GEO-audit van pagina's",
+    "site_audit": "Site-audit",
+    "competitors": "Vergelijken met concurrenten",
+    "backlinks": "Backlinks",
+    "ai_visibility": "AI-zichtbaarheid",
+}
+
+
+def clean_interests(raw: list[str] | None) -> list[str]:
+    """Known interest keys only, without duplicates, in the fixed order of INTERESTS."""
+    chosen = {str(item).strip() for item in (raw or [])}
+    return [key for key in INTERESTS if key in chosen]
+
 
 def _env_int(name: str, default: int) -> int:
     try:
@@ -161,6 +178,11 @@ def init_db():
         cursor.execute("ALTER TABLE api_keys ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'")
     if "plan_expires_at" not in columns:
         cursor.execute("ALTER TABLE api_keys ADD COLUMN plan_expires_at INTEGER NOT NULL DEFAULT 0")
+    if "interests" not in columns:
+        cursor.execute("ALTER TABLE api_keys ADD COLUMN interests TEXT")
+    pending_columns = {row[1] for row in cursor.execute("PRAGMA table_info(pending_registrations)")}
+    if "interests" not in pending_columns:
+        cursor.execute("ALTER TABLE pending_registrations ADD COLUMN interests TEXT")
     conn.commit()
     conn.close()
     print("Developer database geinitieerd")
@@ -196,6 +218,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     project_name: Optional[str] = Field(default=None, max_length=100)
     captcha_token: str = Field(default="", max_length=2048)
+    interests: list[str] = Field(default_factory=list, max_length=20)
 
 class RegisterResponse(BaseModel):
     api_key: str
@@ -235,6 +258,7 @@ class UsageResponse(BaseModel):
     created_at: str
     plan: str = "free"
     plan_expires_at: Optional[int] = None
+    interests: list[str] = Field(default_factory=list)
 
 
 class DeveloperCheckoutRequest(BaseModel):
@@ -368,7 +392,7 @@ def clean_text(value, max_length: int) -> str:
     return " ".join(text.split())[:max_length].strip()
 
 
-def create_verification(email: str, project_name: Optional[str]) -> str:
+def create_verification(email: str, project_name: Optional[str], interests: Optional[list[str]] = None) -> str:
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     expires_at = int(time.time()) + 30 * 60
@@ -379,11 +403,11 @@ def create_verification(email: str, project_name: Optional[str]) -> str:
         cursor.execute("SELECT 1 FROM api_keys WHERE lower(email) = ?", (email,))
         intent = "rotate" if cursor.fetchone() else "create"
         cursor.execute(
-            "INSERT INTO pending_registrations (email, token_hash, project_name, intent, expires_at) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET "
+            "INSERT INTO pending_registrations (email, token_hash, project_name, intent, expires_at, interests) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET "
             "token_hash = excluded.token_hash, project_name = excluded.project_name, "
-            "intent = excluded.intent, expires_at = excluded.expires_at",
-            (email, token_hash, project_name, intent, expires_at),
+            "intent = excluded.intent, expires_at = excluded.expires_at, interests = excluded.interests",
+            (email, token_hash, project_name, intent, expires_at, json.dumps(interests) if interests else None),
         )
         conn.commit()
         return token
@@ -426,7 +450,7 @@ def verify_registration_token(token: str) -> tuple[str, str, Optional[str]] | No
     try:
         cursor.execute("BEGIN IMMEDIATE")
         cursor.execute(
-            "SELECT email, intent, project_name, expires_at FROM pending_registrations WHERE token_hash = ?",
+            "SELECT email, intent, project_name, expires_at, interests FROM pending_registrations WHERE token_hash = ?",
             (token_hash,),
         )
         pending = cursor.fetchone()
@@ -440,14 +464,16 @@ def verify_registration_token(token: str) -> tuple[str, str, Optional[str]] | No
         cursor.execute("SELECT id FROM api_keys WHERE lower(email) = ?", (email,))
         existing = cursor.fetchone()
         if existing:
+            # a key rotation without ticked boxes keeps the interests given earlier
             cursor.execute(
-                "UPDATE api_keys SET api_key = ?, project_name = ?, request_count = 0, last_used_at = NULL, is_active = 1 WHERE id = ?",
-                (api_key, pending["project_name"], existing["id"]),
+                "UPDATE api_keys SET api_key = ?, project_name = ?, request_count = 0, last_used_at = NULL, is_active = 1, "
+                "interests = COALESCE(?, interests) WHERE id = ?",
+                (api_key, pending["project_name"], pending["interests"], existing["id"]),
             )
         else:
             cursor.execute(
-                "INSERT INTO api_keys (email, api_key, project_name) VALUES (?, ?, ?)",
-                (email, api_key, pending["project_name"]),
+                "INSERT INTO api_keys (email, api_key, project_name, interests) VALUES (?, ?, ?, ?)",
+                (email, api_key, pending["project_name"], pending["interests"]),
             )
         cursor.execute("DELETE FROM pending_registrations WHERE email = ?", (email,))
         conn.commit()
@@ -493,7 +519,7 @@ async def register_developer(request: RegisterRequest, http_request: Request):
 
     project_name = clean_text(request.project_name, 100) or None
     try:
-        token = create_verification(normalized_email, project_name)
+        token = create_verification(normalized_email, project_name, clean_interests(request.interests))
         verification_url = f"{_verification_base_url()}/api/developers/verify?token={token}"
         await asyncio.to_thread(_send_verification_email, normalized_email, verification_url)
     except Exception as exc:
@@ -710,7 +736,38 @@ async def get_usage(x_api_key: str = Header(..., alias="X-API-Key")):
         created_at=user['created_at'],
         plan=plan,
         plan_expires_at=expires_at or None,
+        interests=stored_interests(user.get("interests")),
     )
+
+
+def stored_interests(raw: Optional[str]) -> list[str]:
+    try:
+        value = json.loads(raw) if raw else []
+    except ValueError:
+        return []
+    return clean_interests(value if isinstance(value, list) else [])
+
+
+def interest_counts() -> dict:
+    """For the owner: how many active developers ticked each interest (no e-mail addresses)."""
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT interests FROM api_keys WHERE is_active = 1").fetchall()
+    finally:
+        conn.close()
+    counts = {key: 0 for key in INTERESTS}
+    answered = 0
+    for row in rows:
+        chosen = stored_interests(row["interests"])
+        answered += bool(chosen)
+        for key in chosen:
+            counts[key] += 1
+    return {
+        "developers": len(rows),
+        "answered": answered,
+        "interests": [{"key": key, "label": INTERESTS[key], "count": counts[key]}
+                      for key in sorted(INTERESTS, key=lambda k: -counts[k])],
+    }
 
 
 @router.get("/plans")

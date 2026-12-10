@@ -32,7 +32,7 @@ def main() -> None:
 			with TestClient(app) as client:
 				register_response = client.post(
 					"/api/developers/register",
-					json={"email": "Test@example.com", "project_name": "Test"},
+					json={"email": "Test@example.com", "project_name": "Test", "interests": ["backlinks", "site_audit", "bogus", "backlinks"]},
 				)
 				assert register_response.status_code == 202
 				assert "api_key" not in register_response.json()
@@ -47,6 +47,8 @@ def main() -> None:
 				verified = client.post(verification.path, data={"token": token})
 				assert verified.status_code == 200
 				first_key = verified.json()["api_key"]
+				usage = client.get("/api/developers/usage", headers={"X-API-Key": first_key})
+				assert usage.json()["interests"] == ["site_audit", "backlinks"], usage.json()
 
 				duplicate = client.post(
 					"/api/developers/register",
@@ -58,6 +60,12 @@ def main() -> None:
 				rotated = client.post(verification.path, data={"token": rotation_token})
 				assert rotated.status_code == 200
 				second_key = rotated.json()["api_key"]
+				# a rotation without ticked boxes keeps the earlier interests
+				assert developer_api.validate_api_key(second_key)["interests"] == '["site_audit", "backlinks"]'
+				counts = developer_api.interest_counts()
+				assert counts["developers"] == 1 and counts["answered"] == 1
+				assert {i["key"]: i["count"] for i in counts["interests"]}["backlinks"] == 1
+				assert counts["interests"][0]["count"] == 1 and "email" not in str(counts)
 				assert second_key != first_key
 
 				try:

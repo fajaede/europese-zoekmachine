@@ -355,6 +355,14 @@ async def developer_dashboard():
         },
     )
 
+@app.get("/api/admin/developer-interests")
+async def admin_developer_interests(request: Request):
+    """Admin only (X-Admin-Key): how many developers ticked each "what do you want to use the API for" box."""
+    require_admin_key(request)
+    from api.developer_api import interest_counts  # pylint: disable=import-outside-toplevel
+    return await asyncio.to_thread(interest_counts)
+
+
 @app.get("/api/admin/accounting-report")
 async def admin_accounting_report(request: Request, days: int = 7, send: bool = False):
     """Admin only (X-Admin-Key): download the fajaede.eu sales CSV of the last `days` days,

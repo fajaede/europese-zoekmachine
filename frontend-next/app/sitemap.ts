@@ -14,7 +14,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     {
       url: `${baseUrl}/privacy-policy`,
-      lastModified: "2026-11-22",
+      lastModified: "2026-12-10",
       changeFrequency: "monthly",
       priority: 0.8,
     },

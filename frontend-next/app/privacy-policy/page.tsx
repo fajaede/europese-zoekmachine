@@ -29,7 +29,7 @@ export default function PrivacyPolicy() {
         Privacybeleid voor fajaede.eu
       </h1>
       <p style={{ color: "#64748b", marginTop: 0 }}>
-        <strong>Laatst bijgewerkt:</strong> 12 november 2026
+        <strong>Laatst bijgewerkt:</strong> 10 december 2026
       </p>
 
       <h2 style={{ fontSize: 24, marginTop: 40, color: "#1e293b", borderBottom: '1px solid #e2e8f0', paddingBottom: '8px' }}>1. Wie zijn wij?</h2>
@@ -157,6 +157,12 @@ export default function PrivacyPolicy() {
         kaart- of bankrekeningnummers. De verwerking van account- en
         betaalgegevens is nodig om de Builder, credits en betaling te leveren
         en om aan toepasselijke wettelijke verplichtingen te voldoen.
+        <br /><br />
+        Vinkt u bij uw Developer API-registratie aan waarvoor u de API wilt
+        gebruiken, dan bewaren wij die keuze bij uw API-key zolang de key
+        bestaat. Wij gebruiken die keuzes alleen opgeteld, om te bepalen welke
+        onderdelen we als volgende bouwen (gerechtvaardigd belang:
+        productontwikkeling). Het aanvinken is vrijwillig.
         <br /><br />
         Koopt u een Developer API-pas als bedrijf, dan verwerken wij uw
         bedrijfsnaam, adres en btw-nummer om een factuur op te maken en

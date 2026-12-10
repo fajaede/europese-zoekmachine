@@ -284,7 +284,8 @@
   "total_requests": 1204,
   "created_at": "2026-11-12 09:30:00",
   "plan": "pro",
-  "plan_expires_at": 1767225600
+  "plan_expires_at": 1767225600,
+  "interests": ["site_audit", "competitors"]
 }</code></pre>
     <p><code>plan</code> is <code>free</code>, <code>pro</code> of <code>premium</code>. <code>plan_expires_at</code> is een Unix-tijdstempel in seconden, of <code>null</code> op Free.</p>
 
@@ -321,8 +322,9 @@
     <h2 id="registratie">Registratie en key-rotatie</h2>
     <p>Registreren gaat via het <a href="/developers">Developer Dashboard</a> (met een captcha tegen spam). Achter de schermen:</p>
     <ul>
-      <li><code>POST /api/developers/register</code> met <code>email</code> en optioneel <code>project_name</code> geeft altijd <code>202</code> met dezelfde tekst, of het adres nu nieuw is of niet. Wegwerpadressen worden geweigerd.</li>
+      <li><code>POST /api/developers/register</code> met <code>email</code>, optioneel <code>project_name</code> en optioneel <code>interests</code> (zie hieronder) geeft altijd <code>202</code> met dezelfde tekst, of het adres nu nieuw is of niet. Wegwerpadressen worden geweigerd.</li>
       <li>De link in de mail opent een bevestigingspagina. Pas de knop daarop maakt de key aan; de link verloopt na 30 minuten en werkt één keer.</li>
+      <li><code>interests</code> is een lijst met wat je wilt gebruiken: <code>seo_generate</code>, <code>seo_geo_audit</code>, <code>site_audit</code>, <code>competitors</code>, <code>backlinks</code>, <code>ai_visibility</code>. Het is vrijwillig en verandert niets aan je toegang; wij zien alleen tellingen en bouwen eerst wat het vaakst gevraagd wordt. Onbekende waarden worden genegeerd. Registreer je opnieuw zonder vakjes, dan blijven je eerdere keuzes staan.</li>
       <li><strong>Key kwijt of gelekt?</strong> Registreer opnieuw met hetzelfde e-mailadres. Na bevestiging krijg je een nieuwe key en werkt de oude meteen niet meer. Je pas en de resterende dagen blijven behouden.</li>
     </ul>
 

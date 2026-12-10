@@ -239,6 +239,13 @@
         .section ul { margin: 0 0 16px 20px; color: #555; line-height: 1.7; }
         .honest { background: #fff8e6; border: 1px solid #f0d58c; border-radius: 8px; padding: 16px 20px; }
         .honest ul { margin-bottom: 0; }
+        .interests { border: 2px solid #e0e0e0; border-radius: 8px; padding: 14px 18px 8px; margin-bottom: 20px; }
+        .interests legend { font-weight: 600; color: #333; padding: 0 6px; }
+        .interests legend span { font-weight: 400; color: #888; }
+        .interests p { font-size: 14px; color: #777; margin-bottom: 10px; }
+        .interests label { display: block; margin-bottom: 8px; color: #333; cursor: pointer; }
+        .interests input { margin-right: 8px; }
+        .interests em { font-size: 12px; color: #764ba2; font-style: normal; background: #f1ebfa; border-radius: 10px; padding: 1px 8px; margin-left: 4px; }
     </style>
 </head>
 <body>
@@ -260,6 +267,16 @@
                     <label for="project">Project naam (optioneel)</label>
                     <input type="text" id="project" placeholder="Mijn Project" />
                 </div>
+                <fieldset class="interests">
+                    <legend>Waar wil je de API voor gebruiken? <span>(optioneel)</span></legend>
+                    <p>Zo weten we wat we als volgende bouwen. Sommige onderdelen zitten nog niet in de API.</p>
+                    <label><input type="checkbox" name="interest" value="seo_generate"> SEO-teksten genereren</label>
+                    <label><input type="checkbox" name="interest" value="seo_geo_audit"> SEO/GEO-audit van pagina's</label>
+                    <label><input type="checkbox" name="interest" value="site_audit"> Site-audit</label>
+                    <label><input type="checkbox" name="interest" value="competitors"> Vergelijken met concurrenten <em>binnenkort?</em></label>
+                    <label><input type="checkbox" name="interest" value="backlinks"> Backlinks <em>binnenkort?</em></label>
+                    <label><input type="checkbox" name="interest" value="ai_visibility"> AI-zichtbaarheid <em>binnenkort?</em></label>
+                </fieldset>
                 <!--TURNSTILE-->
                 <button class="btn" onclick="register()">Registreer per e-mail</button>
                 <div id="registerResult"></div>
@@ -581,6 +598,7 @@
         async function register() {
             const email = document.getElementById('email').value.trim();
             const project = document.getElementById('project').value.trim();
+            const interests = Array.from(document.querySelectorAll('input[name="interest"]:checked')).map(box => box.value);
             const resultDiv = document.getElementById('registerResult');
             
             if (!email) {
@@ -592,7 +610,7 @@
                 const response = await fetch(API_BASE + '/register', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, project_name: project || undefined, captcha_token: captchaToken() })
+                    body: JSON.stringify({ email, project_name: project || undefined, interests, captcha_token: captchaToken() })
                 });
                 const data = await response.json();
                 if (window.turnstile) window.turnstile.reset();
