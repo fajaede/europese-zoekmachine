@@ -217,8 +217,14 @@
     "issues": [
       { "code": "broken_link", "severity": "kritiek", "title": "Gebroken interne links",
         "explanation": "…", "count": 2,
-        "urls": ["https://www.voorbeeld.nl/a → /oude-pagina"] }
+        "urls": ["https://www.voorbeeld.nl/a → /oude-pagina"] },
+      { "code": "thin_content", "severity": "belangrijk", "title": "Weinig inhoud",
+        "explanation": "…", "count": 6, "urls": ["…"],
+        "impact": 26,
+        "evidence": { "strong_pct": 26.1, "other_pct": 32.5, "sector": "Zakelijke dienstverlening",
+                      "sector_key": "zakelijk", "sites": 18865 } }
     ],
+    "impact_model": { "trained_at": "2026-12-10T13:20:59+00:00", "sector": "Zakelijke dienstverlening", "sites": 18865 },
     "pages": [
       { "url": "https://www.voorbeeld.nl/", "status": 200, "title": "…", "word_count": 812,
         "seo_score": 92, "response_ms": 430, "issues": ["title_length"] }
@@ -228,7 +234,21 @@
     <ul>
       <li><code>score</code> is het gemiddelde van de SEO-scores per pagina; de homepage telt dubbel.</li>
       <li><code>issues</code> staat op ernst gesorteerd (<code>kritiek</code>, <code>belangrijk</code>, <code>tip</code>) met per issue tot 500 URL's. Bij links staat de bron en het doel als <code>bron → doel</code>.</li>
+      <li>Binnen elke ernst staan de issues met de hoogste <code>impact</code> bovenaan (zie hieronder).</li>
     </ul>
+    <h3 id="impact">Impact uit de benchmark</h3>
+    <p>Sommige issues krijgen extra velden uit ons impactmodel. Dat model is een logistische regressie per sector op ruim 65.000 publieke .nl- en .be-sites die onze crawler bekijkt, zonder klantgegevens. Het zoekt welke problemen minder vaak voorkomen bij sites met veel autoriteit (de top 25% binnen hun sector, op basis van Common Crawl), gecorrigeerd voor sitegrootte.</p>
+    <table>
+      <thead><tr><th>Veld</th><th>Uitleg</th></tr></thead>
+      <tbody>
+        <tr><td><code>impact</code></td><td>0–100: hoeveel lager de kans is om bij de sterke sites te horen met dit issue, na correctie voor sitegrootte. Alleen aanwezig als het verband statistisch duidelijk is (z ≤ −3).</td></tr>
+        <tr><td><code>evidence.strong_pct</code> / <code>other_pct</code></td><td>Aandeel sterke sites en overige sites in de sector dat dit issue heeft, in procenten.</td></tr>
+        <tr><td><code>evidence.sector</code> / <code>sector_key</code></td><td>De sector waarvan het model is gebruikt, of <code>null</code> als het model van alle sectoren samen is gebruikt (sector onbekend of te klein).</td></tr>
+        <tr><td><code>evidence.sites</code></td><td>Aantal sites waarop dat model is getraind.</td></tr>
+        <tr><td><code>result.impact_model</code></td><td>Wanneer het model is getraind en welke sector is gebruikt. Ontbreekt als er (nog) geen model is.</td></tr>
+      </tbody>
+    </table>
+    <div class="warn"><strong>Correlatie, geen garantie.</strong> Toon een impact niet als &quot;kans op hogere posities&quot;. Een eerlijke formulering is: &quot;Bij sterke sites in deze sector komt dit minder vaak voor (26,1% tegenover 32,5%).&quot; Toon die zin alleen als <code>strong_pct</code> lager is dan <code>other_pct</code>; dat doen wij zelf ook. De cijfers veranderen wanneer het model opnieuw wordt getraind.</div>
     <h3>Issue-codes</h3>
     <table>
       <thead><tr><th>Code</th><th>Ernst</th><th>Betekenis</th></tr></thead>
