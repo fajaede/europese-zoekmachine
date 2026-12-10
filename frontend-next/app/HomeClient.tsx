@@ -820,6 +820,27 @@ export default function Home() {
                 </div>
               </div>
             </div>
+            <a
+              href="https://github.com/fajaede/fjl-core"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group bg-white/70 backdrop-blur-sm p-6 rounded-3xl shadow-[0_4px_20px_rgb(0,0,0,0.02)] border border-slate-200/60 hover:-translate-y-1 hover:shadow-[0_12px_30px_rgb(0,0,0,0.06)] hover:border-slate-350 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/50 transition-all duration-300 flex gap-4"
+            >
+              <div aria-hidden="true" className="shrink-0 w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-700 border border-slate-200">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.56.1.76-.24.76-.54v-2.08c-3.1.67-3.76-1.32-3.76-1.32-.5-1.29-1.23-1.64-1.23-1.64-1.01-.7.08-.69.08-.69 1.12.08 1.7 1.15 1.7 1.15.99 1.69 2.59 1.2 3.22.92.1-.72.39-1.2.7-1.47-2.47-.28-5.06-1.24-5.06-5.51 0-1.22.44-2.21 1.15-2.99-.12-.28-.5-1.42.11-2.95 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.11-1.44 3.05-1.14 3.05-1.14.61 1.53.23 2.67.11 2.95.72.78 1.15 1.77 1.15 2.99 0 4.28-2.6 5.22-5.08 5.5.4.35.75 1.02.75 2.06v3.08c0 .3.2.65.77.54A11.1 11.1 0 0 0 12 .9Z" />
+                </svg>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-800 mb-1.5">FJL Core op GitHub</h2>
+                <p className="text-slate-600 text-sm leading-relaxed">Open-source geheugen- en zoekengine, gebouwd in Zig.</p>
+                <p className="text-slate-600 text-sm leading-relaxed">Doorzoek lokale Markdown- en tekstbestanden zonder cloud.</p>
+                <span className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-orange-600">
+                  Bekijk de code
+                  <span aria-hidden="true" className="transition-transform group-hover:translate-x-0.5">→</span>
+                </span>
+              </div>
+            </a>
           </div>
         )}
 
