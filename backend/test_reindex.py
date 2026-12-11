@@ -16,7 +16,49 @@ class FakeRedis:
     def __init__(self):
         self.sets: dict[str, set[str]] = {}
         self.values: dict[str, str] = {}
+        self.lists: dict[str, list[str]] = {}
         self.expires: dict[str, int] = {}
+
+    # Lists: index 0 is the left end, like Redis.
+    async def lpush(self, name, *values):
+        target = self.lists.setdefault(name, [])
+        for value in values:
+            target.insert(0, value)
+        return len(target)
+
+    async def rpush(self, name, *values):
+        target = self.lists.setdefault(name, [])
+        target.extend(values)
+        return len(target)
+
+    async def rpop(self, name):
+        target = self.lists.get(name)
+        if not target:
+            return None
+        value = target.pop()
+        if not target:
+            del self.lists[name]
+        return value
+
+    async def llen(self, name):
+        return len(self.lists.get(name, []))
+
+    async def exists(self, *names):
+        return sum(name in self.lists or name in self.sets or name in self.values for name in names)
+
+    async def rename(self, source, target):
+        if source not in self.lists:
+            raise RuntimeError("ERR no such key")
+        self.lists[target] = self.lists.pop(source)
+        self.expires.pop(target, None)
+
+    async def get(self, name):
+        return self.values.get(name)
+
+    async def scan_iter(self, match=None):
+        for name in [*self.lists, *self.sets, *self.values]:
+            if match is None or fnmatch.fnmatchcase(name, match):
+                yield name
 
     async def sscan_iter(self, name, match=None):
         for member in list(self.sets.get(name, set())):
@@ -51,6 +93,7 @@ class FakeRedis:
         for name in names:
             self.values.pop(name, None)
             self.sets.pop(name, None)
+            self.lists.pop(name, None)
 
 
 def make_request(app, admin_key=None):
@@ -228,6 +271,98 @@ class DropFromIndexTests(unittest.IsolatedAsyncioTestCase):
         self.meili.delete_document.side_effect = main.httpx.ConnectError("down")
         await self.crawler._drop_from_index(self.URL, "test")
         self.assertIn(self.URL, self.redis.sets["crawler:indexed_urls"])
+
+
+class CrawlFrontierTests(unittest.IsolatedAsyncioTestCase):
+    """A capped crawl keeps its unvisited queue; the next crawl of the domain resumes it."""
+
+    def setUp(self):
+        self.redis = FakeRedis()
+        self.crawler = main.Crawler(AsyncMock(), self.redis)
+        self.processed: list[str] = []
+        self.links: dict[str, list[str]] = {}
+
+        async def fake_process_page(url):
+            await self.redis.sadd("crawler:visited_urls", url)
+            self.processed.append(url)
+            for link in self.links.get(url, []):
+                await self.redis.lpush("crawler:queue", link)
+
+        self.crawler._process_page = fake_process_page
+
+    async def test_capped_crawl_saves_the_rest_and_next_crawl_resumes(self):
+        self.links["https://fd.nl/"] = [f"https://fd.nl/p{i}" for i in range(5)]
+
+        stopped = await self.crawler._crawl_site("https://fd.nl/", max_pages=3)
+
+        self.assertFalse(stopped)
+        self.assertEqual(self.processed, ["https://fd.nl/", "https://fd.nl/p0", "https://fd.nl/p1"])
+        frontier = main.frontier_key_for("fd.nl")
+        self.assertEqual(await self.redis.llen(frontier), 3)
+        self.assertEqual(self.redis.expires[frontier], main.FRONTIER_TTL_SECONDS)
+        self.assertEqual(await self.redis.llen("crawler:queue"), 0)
+
+        self.processed.clear()
+        await self.crawler._crawl_site("https://www.fd.nl/", max_pages=3)
+
+        self.assertEqual(
+            self.processed,
+            ["https://www.fd.nl/", "https://fd.nl/p2", "https://fd.nl/p3"],
+        )
+        self.assertEqual(self.redis.lists[frontier], ["https://fd.nl/p4"])
+
+    async def test_visited_urls_do_not_count_toward_the_limit(self):
+        await self.redis.sadd("crawler:visited_urls", "https://fd.nl/", "https://fd.nl/old")
+        await self.redis.rpush(
+            main.frontier_key_for("fd.nl"), "https://fd.nl/new2", "https://fd.nl/new1", "https://fd.nl/old"
+        )
+
+        await self.crawler._crawl_site("https://fd.nl/", max_pages=2)
+
+        self.assertEqual(self.processed, ["https://fd.nl/new1", "https://fd.nl/new2"])
+        self.assertFalse(await self.redis.exists(main.frontier_key_for("fd.nl")))
+
+    async def test_stop_keeps_the_url_it_was_about_to_crawl(self):
+        self.links["https://fd.nl/"] = ["https://fd.nl/a", "https://fd.nl/b"]
+        original = self.crawler._process_page
+
+        async def process_then_stop(url):
+            await original(url)
+            await self.redis.set("crawler:stop_flag", "1")
+
+        self.crawler._process_page = process_then_stop
+
+        stopped = await self.crawler._crawl_site("https://fd.nl/", max_pages=10)
+
+        self.assertTrue(stopped)
+        self.assertEqual(self.processed, ["https://fd.nl/"])
+        self.assertEqual(
+            sorted(self.redis.lists[main.frontier_key_for("fd.nl")]),
+            ["https://fd.nl/a", "https://fd.nl/b"],
+        )
+
+    async def test_other_domains_frontier_is_left_alone(self):
+        await self.redis.rpush(main.frontier_key_for("trouw.nl"), "https://trouw.nl/x")
+
+        await self.crawler._crawl_site("https://fd.nl/", max_pages=5)
+
+        self.assertEqual(self.processed, ["https://fd.nl/"])
+        self.assertEqual(self.redis.lists[main.frontier_key_for("trouw.nl")], ["https://trouw.nl/x"])
+
+    async def test_reindex_starts_over(self):
+        app = FastAPI()
+        app.state.redis_client = self.redis
+        app.state.meili_index = AsyncMock()
+        await self.redis.rpush(main.frontier_key_for("fd.nl"), "https://fd.nl/deep")
+
+        with patch.dict(os.environ, {"ADMIN_API_KEY": "k"}), patch.object(
+            main, "validate_public_url", AsyncMock(side_effect=lambda url: url)
+        ):
+            await main.reindex_site(
+                main.ReindexRequest(url="https://fd.nl/"), make_request(app, "k"), BackgroundTasks()
+            )
+
+        self.assertFalse(await self.redis.exists(main.frontier_key_for("fd.nl")))
 
 
 if __name__ == "__main__":

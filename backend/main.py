@@ -1120,23 +1120,55 @@ class Crawler:  # pylint: disable=too-few-public-methods
 
         # Er draait altijd maar één crawl tegelijk (lock). Restanten van een vorige crawl
         # horen bij een ander domein en zouden de nieuwe start-URL verdringen,
-        # dus begin met een schone wachtrij.
+        # dus begin met een schone wachtrij. Wat een eerdere crawl van dít domein
+        # niet meer haalde (de frontier), gaat wel mee: zo komt elke crawl verder.
+        frontier_key = frontier_key_for(self.start_domain)
         await self.redis.delete("crawler:queue")
-        await self.redis.lpush("crawler:queue", start_url)
+        resumed = 0
+        if await self.redis.exists(frontier_key):
+            await self.redis.rename(frontier_key, "crawler:queue")
+            resumed = await self.redis.llen("crawler:queue")
+        # rpop leest van rechts: de start-URL komt als eerste aan de beurt.
+        await self.redis.rpush("crawler:queue", start_url)
 
-        print(f"Crawler gestart voor {start_url} met een limiet van {max_pages} pagina's.")
+        print(
+            f"Crawler gestart voor {start_url} met een limiet van {max_pages} pagina's"
+            + (f" ({resumed} URL's uit een vorige crawl)." if resumed else ".")
+        )
 
         crawled_count = 0
-        while (url := await self.redis.rpop("crawler:queue")) and crawled_count < max_pages:
+        while crawled_count < max_pages:
+            url = await self.redis.rpop("crawler:queue")
+            if not url:
+                break
+            # Al bezocht (dubbel in de wachtrij of een bekende start-URL): telt niet mee.
+            if await self.redis.sismember("crawler:visited_urls", url):
+                continue
             if await self.redis.get("crawler:stop_flag"):
                 print("Stopverzoek ontvangen, crawler wordt gestopt.")
+                await self.redis.rpush("crawler:queue", url)
+                await self._save_frontier(frontier_key)
                 return True
             await self._process_page(url)
             crawled_count += 1
+        await self._save_frontier(frontier_key)
         return False
+
+    async def _save_frontier(self, frontier_key: str) -> None:
+        """Keep the unvisited rest of the queue for the next crawl of this domain."""
+        if await self.redis.llen("crawler:queue"):
+            await self.redis.rename("crawler:queue", frontier_key)
+            await self.redis.expire(frontier_key, FRONTIER_TTL_SECONDS)
+            print(f"{await self.redis.llen(frontier_key)} URL's bewaard voor een volgende crawl.")
 
 
 MAX_PENDING_SITES = 500
+FRONTIER_TTL_SECONDS = 30 * 24 * 3600
+
+
+def frontier_key_for(domain: str) -> str:
+    """Redis list with the URLs a capped crawl of this domain did not reach."""
+    return f"crawler:frontier:{domain}"
 REINDEX_URLS_KEY = "crawler:reindex_urls"
 REINDEX_URLS_TTL_SECONDS = 2 * 24 * 3600
 
@@ -1348,6 +1380,8 @@ async def reindex_site(
         )
     try:
         forgotten, refreshing = await prepare_reindex(redis_client, domain)
+        # A re-index starts over from the given URL, not from where the last crawl stopped.
+        await redis_client.delete(frontier_key_for(domain))
         await redis_client.set("crawler:domain", domain, ex=7200)
     except redis.RedisError as exc:
         await redis_client.delete("crawler:is_running")
@@ -1411,6 +1445,9 @@ async def reset_crawl(request: Request):
         "crawler:pending_domains",
         REINDEX_URLS_KEY,
     )
+    frontier_keys = [key async for key in redis_client.scan_iter(match=frontier_key_for("*"))]
+    if frontier_keys:
+        await redis_client.delete(*frontier_keys)
 
     await meili_index.delete_all_documents()
     await redis_client.delete("crawler:stop_flag")
