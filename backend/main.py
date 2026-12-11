@@ -639,6 +639,86 @@ async def enforce_request_rate_limit(
         return
 
 
+NOISE_SELECTOR = (
+    "script, style, noscript, template, svg, iframe, nav, header, footer, aside, "
+    "form, dialog, [hidden], [aria-hidden='true'], [aria-modal='true'], "
+    "[style*='display:none'], [style*='display: none'], "
+    "[role='navigation'], [role='banner'], [role='contentinfo'], "
+    "[role='search'], [role='menu'], [role='menubar'], [role='dialog'], "
+    "[role='complementary'], [role='alert'], "
+    ".sr-only, .visually-hidden, .screen-reader-text, .aria-label, "
+    ".cookie, .cookie-banner, .complianz, "
+    "#cookie-law-info-bar, #comments, .comments-area, "
+    ".comment-respond, .comment-list, .related-posts, "
+    ".related, .post-navigation, .site-header, "
+    ".site-footer, .site-navigation, .main-navigation, "
+    ".elementor-location-header, .elementor-location-footer, "
+    ".elementor-nav-menu, .wp-block-navigation"
+)
+# Class/id words that mark page chrome rather than page content.
+NOISE_TOKENS = frozenset({
+    "nav", "navbar", "navigation", "menu", "submenu", "megamenu", "header",
+    "masthead", "footer", "breadcrumb", "breadcrumbs", "cookie", "cookies",
+    "consent", "gdpr", "newsletter", "share", "sharing", "social", "sidebar",
+    "banner", "popup", "modal", "overlay", "skip", "subscribe", "paywall",
+})
+CONTENT_ROOT_SELECTORS = (
+    ".entry-content",
+    ".post-content",
+    ".wp-block-post-content",
+    ".elementor-widget-theme-post-content",
+    ".elementor-location-single",
+    ".site-main article",
+    "article",
+    "[role='main']",
+    "main",
+)
+MIN_CONTENT_WORDS = 100
+
+
+def _noise_tokens(element) -> bool:
+    attrs = getattr(element, "attrs", None) or {}
+    classes = attrs.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    words = set()
+    for value in [*classes, str(attrs.get("id") or "")]:
+        words.update(re.split(r"[^a-z0-9]+", value.lower()))
+    return bool(words & NOISE_TOKENS)
+
+
+def extract_main_text(soup: BeautifulSoup) -> str:
+    """Return the readable main text of a page, without menus, headers and banners.
+
+    Works on a copy, so the caller's soup (used for JSON-LD) stays intact.
+    """
+    page = BeautifulSoup(str(soup), "html.parser")
+    for element in page.select(NOISE_SELECTOR):
+        element.decompose()
+
+    body = page.body or page
+    body_words = len(body.get_text(" ", strip=True).split())
+    # Chrome marked only by class or id ("mobile-header-overlay", "hidden-menu-item").
+    # Never drop a wrapper around the real content: it must not hold main/article
+    # and must not carry most of the page's text.
+    for element in body.find_all(_noise_tokens):
+        if element.decomposed or element.name in {"html", "body", "main", "article"}:
+            continue
+        if element.find(["main", "article"]) or element.select_one("[role='main']"):
+            continue
+        if len(element.get_text(" ", strip=True).split()) > body_words * 0.5:
+            continue
+        element.decompose()
+
+    candidates = [page.select_one(selector) for selector in CONTENT_ROOT_SELECTORS]
+    candidates.append(body)
+    texts = [root.get_text(separator="\n", strip=True) for root in candidates if root]
+    for text in texts:
+        if len(text.split()) >= MIN_CONTENT_WORDS:
+            return text
+    return texts[0] if texts else ""
+
+
 class Crawler:  # pylint: disable=too-few-public-methods
     """A web crawler that respects rules and indexes content in Meilisearch."""
 
@@ -888,62 +968,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
             if should_index:
                 # Extraheer titel en content
                 title = soup.title.string if soup.title else "Ongetiteld"
-                content_soup = BeautifulSoup(
-                    str(soup),
-                    "html.parser",
-                )
-
-                for element in content_soup.select(
-                    "script, style, noscript, nav, header, footer, aside, "
-                    "form, .cookie, .cookie-banner, .complianz, "
-                    "#cookie-law-info-bar, #comments, .comments-area, "
-                    ".comment-respond, .comment-list, .related-posts, "
-                    ".related, .post-navigation, .site-header, "
-                    ".site-footer, .site-navigation, .main-navigation, "
-                    ".elementor-location-header, .elementor-location-footer, "
-                    ".elementor-nav-menu, .wp-block-navigation"
-                ):
-                    element.decompose()
-
-                content_candidates = [
-                    content_soup.select_one(".entry-content"),
-                    content_soup.select_one(".post-content"),
-                    content_soup.select_one(".wp-block-post-content"),
-                    content_soup.select_one(
-                        ".elementor-widget-theme-post-content"
-                    ),
-                    content_soup.select_one(".elementor-location-single"),
-                    content_soup.select_one(".site-main article"),
-                    content_soup.find("article"),
-                    content_soup.find("main"),
-                    content_soup.body,
-                ]
-
-                content = ""
-                for content_root in content_candidates:
-                    if not content_root:
-                        continue
-
-                    candidate = content_root.get_text(
-                        separator="\n",
-                        strip=True,
-                    )
-                    if len(candidate.split()) >= 100:
-                        content = candidate
-                        break
-
-                if not content:
-                    content = next(
-                        (
-                            content_root.get_text(
-                                separator="\n",
-                                strip=True,
-                            )
-                            for content_root in content_candidates
-                            if content_root
-                        ),
-                        "",
-                    )
+                content = extract_main_text(soup)
 
                 # Regel: Controleer op 'thin content'
                 if len(content.split()) < 100:
