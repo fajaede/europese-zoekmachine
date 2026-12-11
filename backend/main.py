@@ -798,6 +798,19 @@ class Crawler:  # pylint: disable=too-few-public-methods
         self.robot_parsers[domain] = rp
         return rp
 
+    async def _drop_from_index(self, url: str, reason: str) -> None:
+        """Remove a page that no longer qualifies (thin or noindex) from the index.
+
+        Without this an older, indexed version (often menu text only) stays
+        searchable forever. Deleting an id that was never indexed is a no-op.
+        """
+        try:
+            await self.meili_index.delete_document(hashlib.sha256(url.encode()).hexdigest())
+            if await self.redis.srem("crawler:indexed_urls", url):
+                print(f"Uit de index verwijderd ({reason}): {url}")
+        except (meili_errors.MeilisearchError, httpx.RequestError) as error:
+            print(f"Kon {url} niet uit de index verwijderen: {error}")
+
     async def _skip_as_duplicate(self, url: str, soup: BeautifulSoup) -> bool:
         """Duplicate check, except for an indexed page that /api/crawl/reindex refreshes."""
         duplicate = await self._is_duplicate(soup)
@@ -961,6 +974,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
                 if "noindex" in content:
                     print(f"Niet indexeren ('noindex' tag): {url}")
                     should_index = False
+                    await self._drop_from_index(url, "noindex")
                 if "nofollow" in content:
                     print(f"Links niet volgen ('nofollow' tag): {url}")
                     should_follow = False
@@ -979,6 +993,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
                 # Regel: Controleer op 'thin content'
                 if len(content.split()) < 100:
                     print(f"Overgeslagen (te weinig content): {url}")
+                    await self._drop_from_index(url, "te weinig content")
                 else:
                     # Document voorbereiden voor Meilisearch
                     document = {

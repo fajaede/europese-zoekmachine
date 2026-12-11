@@ -1,7 +1,8 @@
 import fnmatch
+import hashlib
 import os
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bs4 import BeautifulSoup
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -165,6 +166,68 @@ class ReindexEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(tasks.tasks), 1)
         self.assertEqual(tasks.tasks[0].args, ("https://www.fd.nl/",))
         self.assertTrue(tasks.tasks[0].kwargs["lock_acquired"])
+
+
+class DropFromIndexTests(unittest.IsolatedAsyncioTestCase):
+    """A page that no longer qualifies loses its older indexed version."""
+
+    URL = "https://fd.nl/podcasts"
+    DOC_ID = hashlib.sha256(URL.encode()).hexdigest()
+
+    def setUp(self):
+        self.redis = FakeRedis()
+        self.redis.sets["crawler:indexed_urls"] = {self.URL, "https://fd.nl/andere"}
+        self.redis.sets[main.REINDEX_URLS_KEY] = {self.URL}
+        self.meili = AsyncMock()
+        self.crawler = main.Crawler(self.meili, self.redis)
+        self.crawler.start_domain = "fd.nl"
+        robots = MagicMock()
+        robots.mtime.return_value = 0
+        for target, value in (
+            (self.crawler, ("_get_robot_parser", AsyncMock(return_value=robots))),
+            (main.asyncio, ("sleep", AsyncMock())),
+        ):
+            patcher = patch.object(target, value[0], value[1])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def process(self, html: str):
+        fetch = AsyncMock(
+            return_value=(html.encode(), self.URL, 200, {"Content-Type": "text/html"})
+        )
+        with patch.object(main, "fetch_public_resource", fetch):
+            await self.crawler._process_page(self.URL)
+
+    async def test_thin_page_is_removed(self):
+        await self.process(
+            '<html><head><link rel="canonical" href="https://fd.nl/podcasts"></head>'
+            '<body><div class="hidden-menu-item">Close sub menu</div>'
+            "<main>Podcasts</main></body></html>"
+        )
+        self.meili.delete_document.assert_awaited_once_with(self.DOC_ID)
+        self.meili.add_documents.assert_not_awaited()
+        self.assertEqual(self.redis.sets["crawler:indexed_urls"], {"https://fd.nl/andere"})
+
+    async def test_noindex_page_is_removed(self):
+        await self.process(
+            '<html><head><meta name="robots" content="noindex"></head>'
+            f"<body><main>{' '.join(['woord'] * 150)}</main></body></html>"
+        )
+        self.meili.delete_document.assert_awaited_once_with(self.DOC_ID)
+        self.meili.add_documents.assert_not_awaited()
+
+    async def test_full_page_is_indexed_not_removed(self):
+        await self.process(
+            '<html><head><title>Podcasts</title></head>'
+            f"<body><main>{' '.join(f'woord{i}' for i in range(150))}</main></body></html>"
+        )
+        self.meili.add_documents.assert_awaited_once()
+        self.meili.delete_document.assert_not_awaited()
+
+    async def test_meilisearch_error_does_not_stop_the_crawl(self):
+        self.meili.delete_document.side_effect = main.httpx.ConnectError("down")
+        await self.crawler._drop_from_index(self.URL, "test")
+        self.assertIn(self.URL, self.redis.sets["crawler:indexed_urls"])
 
 
 if __name__ == "__main__":
