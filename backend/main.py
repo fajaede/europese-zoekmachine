@@ -798,6 +798,12 @@ class Crawler:  # pylint: disable=too-few-public-methods
         self.robot_parsers[domain] = rp
         return rp
 
+    async def _skip_as_duplicate(self, url: str, soup: BeautifulSoup) -> bool:
+        """Duplicate check, except for an indexed page that /api/crawl/reindex refreshes."""
+        duplicate = await self._is_duplicate(soup)
+        refreshing = bool(await self.redis.srem(REINDEX_URLS_KEY, url))
+        return duplicate and not refreshing
+
     async def _is_duplicate(self, soup: BeautifulSoup) -> bool:
         """Controleert op dubbele content via content hashing."""
         text_content = soup.get_text(separator=" ", strip=True)
@@ -846,7 +852,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
             }
 
             # Controleer op dubbele content voordat we indexeren
-            if await self._is_duplicate(BeautifulSoup(text_content, "html.parser")):
+            if await self._skip_as_duplicate(url, BeautifulSoup(text_content, "html.parser")):
                 print(f"Overgeslagen (dubbele PDF content): {url}")
                 return
 
@@ -961,7 +967,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
 
             if should_index:
                 # Regel: Controleer op dubbele content
-                if await self._is_duplicate(soup):
+                if await self._skip_as_duplicate(url, soup):
                     print(f"Overgeslagen (dubbel): {url}")
                     should_index = False
 
@@ -1116,6 +1122,8 @@ class Crawler:  # pylint: disable=too-few-public-methods
 
 
 MAX_PENDING_SITES = 500
+REINDEX_URLS_KEY = "crawler:reindex_urls"
+REINDEX_URLS_TTL_SECONDS = 2 * 24 * 3600
 
 
 async def add_pending_site(redis_client, url: str) -> tuple[bool, int]:
@@ -1263,6 +1271,88 @@ def require_admin_key(request: Request) -> None:
         )
 
 
+def _url_in_domain(url: str, domain: str) -> bool:
+    host = (urlparse(url).hostname or "").lower().rstrip(".").removeprefix("www.")
+    return host == domain or host.endswith(f".{domain}")
+
+
+async def prepare_reindex(redis_client, domain: str) -> tuple[int, int]:
+    """Forget the visited URLs of one domain so the crawler fetches them again.
+
+    Already-indexed URLs of the domain are marked for refresh, so the
+    duplicate-content check does not skip a page whose text is unchanged.
+    Returns (forgotten visited URLs, indexed URLs marked for refresh).
+    """
+    pattern = f"*{domain}*"
+    visited = [
+        url async for url in redis_client.sscan_iter("crawler:visited_urls", match=pattern)
+        if _url_in_domain(url, domain)
+    ]
+    indexed = [
+        url async for url in redis_client.sscan_iter("crawler:indexed_urls", match=pattern)
+        if _url_in_domain(url, domain)
+    ]
+    for start in range(0, len(visited), 500):
+        await redis_client.srem("crawler:visited_urls", *visited[start:start + 500])
+    for start in range(0, len(indexed), 500):
+        await redis_client.sadd(REINDEX_URLS_KEY, *indexed[start:start + 500])
+    if indexed:
+        await redis_client.expire(REINDEX_URLS_KEY, REINDEX_URLS_TTL_SECONDS)
+    return len(visited), len(indexed)
+
+
+class ReindexRequest(BaseModel):
+    """Request body for re-crawling one site."""
+    url: str = Field(min_length=8, max_length=2048)
+
+
+@app.post("/api/crawl/reindex")
+async def reindex_site(
+    reindex_request: ReindexRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    """Admin: crawl one site again so its pages are re-extracted, without wiping the index."""
+    require_admin_key(request)
+    redis_client = request.app.state.redis_client
+    meili_index = request.app.state.meili_index
+    if not redis_client or not meili_index:
+        raise HTTPException(status_code=503, detail="Redis of MeiliSearch is niet beschikbaar.")
+
+    try:
+        crawl_url = await validate_public_url(reindex_request.url.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    domain = (urlparse(crawl_url).hostname or "").lower().rstrip(".").removeprefix("www.")
+
+    # Never interfere with a running crawl: its queue and domain belong to another site.
+    if not await redis_client.set("crawler:is_running", "1", ex=3600, nx=True):
+        raise HTTPException(
+            status_code=409,
+            detail="Er draait al een crawl. Probeer het opnieuw zodra /api/crawl/status 'inactief' toont.",
+        )
+    try:
+        forgotten, refreshing = await prepare_reindex(redis_client, domain)
+        await redis_client.set("crawler:domain", domain, ex=7200)
+    except redis.RedisError as exc:
+        await redis_client.delete("crawler:is_running")
+        raise HTTPException(status_code=503, detail="Redis is niet beschikbaar.") from exc
+
+    crawler = Crawler(meili_index, redis_client)
+    background_tasks.add_task(crawler.run, crawl_url, max_pages=MAX_CRAWL_PAGES, lock_acquired=True)
+    return {
+        "status": "started",
+        "domain": domain,
+        "forgotten_urls": forgotten,
+        "refreshing_indexed_urls": refreshing,
+        "max_pages": MAX_CRAWL_PAGES,
+        "message": (
+            f"Herindexering van {domain} gestart (maximaal {MAX_CRAWL_PAGES} pagina's). "
+            "Bestaande documenten worden overschreven, niets wordt gewist."
+        ),
+    }
+
+
 @app.post("/api/crawl/stop")
 async def stop_crawl(request: Request):
     """Stelt een vlag in Redis in om de actieve crawler netjes te stoppen."""
@@ -1304,6 +1394,7 @@ async def reset_crawl(request: Request):
         "crawler:indexed_urls",
         "crawler:pending_sites",
         "crawler:pending_domains",
+        REINDEX_URLS_KEY,
     )
 
     await meili_index.delete_all_documents()
