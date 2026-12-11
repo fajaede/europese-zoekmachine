@@ -55,6 +55,11 @@ class FakeRedis:
     async def get(self, name):
         return self.values.get(name)
 
+    async def ttl(self, name):
+        if not await self.exists(name):
+            return -2
+        return self.expires.get(name, -1)
+
     async def scan_iter(self, match=None):
         for name in [*self.lists, *self.sets, *self.values]:
             if match is None or fnmatch.fnmatchcase(name, match):

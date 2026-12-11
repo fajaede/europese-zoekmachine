@@ -222,18 +222,24 @@ async def lifespan(fastapi_app: FastAPI):
     # (INDEX_FEEDER=1 in .env; limits in backend/benchmark/index_feeder.py).
     async def index_feeder_loop():
         while True:
-            await asyncio.sleep(600)
+            await asyncio.sleep(index_feeder.settings()["interval_seconds"])
             try:
                 rc, mi = fastapi_app.state.redis_client, fastapi_app.state.meili_index
                 if not rc or not mi or await rc.get("crawler:is_running") or await rc.llen("crawler:pending_sites"):
                     continue
-                site = await asyncio.to_thread(index_feeder.next_site)
-                if not site:
-                    continue
                 if not await rc.set("crawler:is_running", "1", ex=3600, nx=True):
                     continue
-                print(f"Index feeder: {site['url']}")
-                await Crawler(mi, rc).run(site["url"], max_pages=index_feeder.settings()["pages"], lock_acquired=True)
+                try:
+                    picked = await pick_feeder_site(rc)
+                except Exception:
+                    await rc.delete("crawler:is_running")
+                    raise
+                if not picked:
+                    await rc.delete("crawler:is_running")
+                    continue
+                kind, url = picked
+                print(f"Index feeder ({'nieuwe site' if kind == 'new' else 'verder met bewaarde URLs'}): {url}")
+                await Crawler(mi, rc).run(url, max_pages=index_feeder.settings()["pages"], lock_acquired=True)
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 print(f"Index feeder failed: {type(exc).__name__}: {exc}")
 
@@ -1169,6 +1175,46 @@ FRONTIER_TTL_SECONDS = 30 * 24 * 3600
 def frontier_key_for(domain: str) -> str:
     """Redis list with the URLs a capped crawl of this domain did not reach."""
     return f"crawler:frontier:{domain}"
+
+
+FEEDER_TURN_KEY = "crawler:feeder:last_kind"
+
+
+async def stalest_frontier_url(redis_client) -> str | None:
+    """Start URL of the domain whose saved frontier waited longest (lowest remaining TTL)."""
+    stalest_key, stalest_ttl = None, None
+    async for key in redis_client.scan_iter(match=frontier_key_for("*")):
+        ttl = await redis_client.ttl(key)
+        if ttl is None or ttl < 0:  # -2: just expired, -1: no expiry (not ours)
+            continue
+        if stalest_ttl is None or ttl < stalest_ttl:
+            stalest_key, stalest_ttl = key, ttl
+    if not stalest_key:
+        return None
+    return f"https://{stalest_key.removeprefix(frontier_key_for(''))}/"
+
+
+async def pick_feeder_site(redis_client) -> tuple[str, str] | None:
+    """The index feeder's next crawl: ("new", url) or ("frontier", url), or None.
+
+    Alternates between a new benchmark domain (daily limit, see index_feeder) and
+    continuing the stalest saved frontier, so known sites also get crawled deeper.
+    Falls back to whichever is available. INDEX_FEEDER_RESUME=0 disables resuming.
+    """
+    resume = os.getenv("INDEX_FEEDER_RESUME", "1") != "0"
+    order = ("frontier", "new") if await redis_client.get(FEEDER_TURN_KEY) == "new" else ("new", "frontier")
+    for kind in order:
+        if kind == "new":
+            site = await asyncio.to_thread(index_feeder.next_site)
+            url = site["url"] if site else None
+        elif resume and index_feeder.disk_ok(index_feeder.settings()["min_free_gb"]):
+            url = await stalest_frontier_url(redis_client)
+        else:
+            url = None
+        if url:
+            await redis_client.set(FEEDER_TURN_KEY, kind)
+            return kind, url
+    return None
 REINDEX_URLS_KEY = "crawler:reindex_urls"
 REINDEX_URLS_TTL_SECONDS = 2 * 24 * 3600
 

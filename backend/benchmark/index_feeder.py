@@ -6,7 +6,10 @@ reachable (index_status 'ok') and was never fed before goes to the search crawle
 from the search index itself (source 'index') are skipped, they are already searchable.
 
 Off unless INDEX_FEEDER=1. Limits (env): INDEX_FEEDER_SITES_PER_DAY (20), INDEX_FEEDER_PAGES (25),
-INDEX_FEEDER_MIN_FREE_GB (5): no feeding when the disk has less free space than that.
+INDEX_FEEDER_MIN_FREE_GB (5): no feeding when the disk has less free space than that,
+INDEX_FEEDER_INTERVAL_SECONDS (60, minimum 10): how long the feeder waits before checking for idle time again.
+Between new sites the feeder also continues saved crawl frontiers (see pick_feeder_site in main.py);
+INDEX_FEEDER_RESUME=0 turns that off.
 """
 
 from __future__ import annotations
@@ -28,7 +31,8 @@ def settings() -> dict[str, float]:
             return default
     return {"sites_per_day": int(number("INDEX_FEEDER_SITES_PER_DAY", 20)),
             "pages": max(1, int(number("INDEX_FEEDER_PAGES", 25))),
-            "min_free_gb": number("INDEX_FEEDER_MIN_FREE_GB", 5)}
+            "min_free_gb": number("INDEX_FEEDER_MIN_FREE_GB", 5),
+            "interval_seconds": max(10, int(number("INDEX_FEEDER_INTERVAL_SECONDS", 60)))}
 
 
 def disk_ok(min_free_gb: float, path: str = "/") -> bool:
