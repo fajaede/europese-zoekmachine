@@ -17,7 +17,7 @@ import traceback
 from urllib.parse import urljoin, urlparse, urlsplit, urlunparse
 from urllib.robotparser import RobotFileParser
 import re
-from typing import Any
+from typing import Any, Literal
 
 # Third‑party imports
 import httpx
@@ -77,6 +77,12 @@ MAX_CRAWL_QUEUE = 200
 MAX_CRAWL_RESOURCE_BYTES = 5 * 1024 * 1024
 MAX_PDF_PAGES = 50
 MAX_EXTRACTED_TEXT_CHARS = 250_000
+
+
+class FjlMeshRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    filters: list[Literal["human_only", "no_pii"]] = Field(default_factory=list)
+    limit: int = Field(default=5, ge=1, le=10)
 
 
 
@@ -458,6 +464,84 @@ async def search(request: Request, q: str, limit: int = 10, category: str = None
         raise HTTPException(
             status_code=500, detail="Er is een onverwachte fout opgetreden bij het zoeken."
         ) from e
+
+
+@app.post("/api/fjl")
+async def fjl_mesh_search(request: Request, payload: FjlMeshRequest):
+    """Return bounded search results for the local FJL client to verify and redact."""
+    query = payload.query.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="Zoekopdracht mag niet leeg zijn.")
+
+    meili_index = getattr(request.app.state, "meili_index", None)
+    if not meili_index:
+        raise HTTPException(
+            status_code=503,
+            detail="Zoekservice is momenteel niet beschikbaar.",
+        )
+
+    await enforce_request_rate_limit(
+        request,
+        "fjl_mesh",
+        limit=60,
+        window_seconds=60,
+        global_limit=600,
+    )
+
+    try:
+        search_results = await meili_index.search(query, limit=payload.limit)
+    except meili_errors.MeilisearchApiError as error:
+        if error.code == "index_not_found":
+            return {"source": "fajaede.eu-eu-index", "results": []}
+        raise HTTPException(
+            status_code=503,
+            detail="Zoekservice is momenteel niet beschikbaar.",
+        ) from error
+    except (meili_errors.MeilisearchCommunicationError, httpx.RequestError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Zoekservice is momenteel niet beschikbaar.",
+        ) from error
+
+    results = []
+    for hit in search_results.hits:
+        url = hit.get("url")
+        if not isinstance(url, str):
+            continue
+        parsed_url = urlsplit(url)
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+            continue
+
+        title = hit.get("title")
+        if not isinstance(title, str) or not title.strip():
+            title = url
+
+        snippet = hit.get("summary")
+        if not isinstance(snippet, str) or not snippet.strip():
+            snippet = hit.get("content")
+        if not isinstance(snippet, str) or not snippet.strip():
+            continue
+
+        soup = BeautifulSoup(snippet, "html.parser")
+        for unsafe_element in soup(["script", "style"]):
+            unsafe_element.decompose()
+        snippet = soup.get_text(" ", strip=True)[:1000]
+        if not snippet:
+            continue
+
+        result = {
+            "title": title.strip()[:300],
+            "url": url,
+            "snippet": snippet,
+        }
+        human_score = hit.get("human_score")
+        if isinstance(human_score, (int, float)) and not isinstance(human_score, bool):
+            result["human_score"] = float(human_score)
+        results.append(result)
+        if len(results) >= payload.limit:
+            break
+
+    return {"source": "fajaede.eu-eu-index", "results": results}
 
 
 

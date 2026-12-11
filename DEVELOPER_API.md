@@ -14,6 +14,28 @@ Een API waarmee developers zich kunnen registreren met hun email om een API key 
 ✅ **Usage Tracking** - Houd bij hoeveel requests elke developer maakt  
 ✅ **Developer Dashboard** - HTML pagina met documentatie en voorbeelden  
 
+## @MEM.MESH (FJL Core)
+
+FJL Core kan de Europese Meilisearch-index bevragen met:
+
+```http
+POST https://api.fajaede.eu/api/fjl
+Content-Type: application/json
+
+{
+  "query": "duurzame haven",
+  "filters": ["human_only", "no_pii"],
+  "limit": 3
+}
+```
+
+De response bevat een `source` en een begrensde lijst met `title`, `url` en
+`snippet`. De FJL-binary past de filters voor menselijke tekst en PII lokaal toe
+voordat resultaten worden getoond. Alleen de zoekopdracht wordt verstuurd; lokale
+bestanden worden nooit geüpload. `@MEM.MESH` verstuurt elke zoekopdracht en
+`@MEM.AUTO` alleen wanneer lokaal zoeken geen resultaten vindt. Requests zijn
+begrensd per bezoeker en globaal wanneer Redis beschikbaar is.
+
 ## Serverconfiguratie voor e-mailverificatie
 
 Stel deze variabelen uitsluitend in op de backendserver; commit geen `.env`-bestand:
