@@ -72,7 +72,15 @@ class FjlMeshTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(index.query, "duurzame haven")
-        self.assertEqual(index.options, {"limit": 3})
+        self.assertEqual(
+            index.options,
+            {
+                "limit": 3,
+                "attributes_to_crop": ["summary", "content"],
+                "crop_length": main.FJL_SNIPPET_WORDS,
+                "crop_marker": "…",
+            },
+        )
         rate_limit.assert_awaited_once_with(
             request,
             "fjl_mesh",
@@ -91,6 +99,33 @@ class FjlMeshTests(unittest.IsolatedAsyncioTestCase):
                     "human_score": 0.99,
                 }
             ],
+        )
+
+    async def test_prefers_cropped_snippet_and_collapses_whitespace(self):
+        index = FakeIndex(
+            [
+                {
+                    "title": "Waterstof",
+                    "url": "https://example.eu/waterstof",
+                    "content": "Close sub menu\nHome\nNieuws\nWaterstoflek op de Maasvlakte",
+                    "_formatted": {
+                        "content": "…Nieuws\n  Waterstoflek   op de\tMaasvlakte",
+                    },
+                },
+            ]
+        )
+        app = FastAPI()
+        app.state.meili_index = index
+
+        with patch.object(main, "enforce_request_rate_limit", AsyncMock()):
+            response = await main.fjl_mesh_search(
+                make_request(app),
+                main.FjlMeshRequest(query="waterstof"),
+            )
+
+        self.assertEqual(
+            response["results"][0]["snippet"],
+            "…Nieuws Waterstoflek op de Maasvlakte",
         )
 
     async def test_unavailable_index_returns_service_unavailable(self):

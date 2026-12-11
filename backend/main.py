@@ -77,6 +77,7 @@ MAX_CRAWL_QUEUE = 200
 MAX_CRAWL_RESOURCE_BYTES = 5 * 1024 * 1024
 MAX_PDF_PAGES = 50
 MAX_EXTRACTED_TEXT_CHARS = 250_000
+FJL_SNIPPET_WORDS = 40
 
 
 class FjlMeshRequest(BaseModel):
@@ -489,7 +490,13 @@ async def fjl_mesh_search(request: Request, payload: FjlMeshRequest):
     )
 
     try:
-        search_results = await meili_index.search(query, limit=payload.limit)
+        search_results = await meili_index.search(
+            query,
+            limit=payload.limit,
+            attributes_to_crop=["summary", "content"],
+            crop_length=FJL_SNIPPET_WORDS,
+            crop_marker="…",
+        )
     except meili_errors.MeilisearchApiError as error:
         if error.code == "index_not_found":
             return {"source": "fajaede.eu-eu-index", "results": []}
@@ -516,16 +523,26 @@ async def fjl_mesh_search(request: Request, payload: FjlMeshRequest):
         if not isinstance(title, str) or not title.strip():
             title = url
 
-        snippet = hit.get("summary")
-        if not isinstance(snippet, str) or not snippet.strip():
-            snippet = hit.get("content")
-        if not isinstance(snippet, str) or not snippet.strip():
+        # Prefer Meilisearch's query-centred crop over the start of the page,
+        # which is mostly navigation text.
+        formatted = hit.get("_formatted")
+        if not isinstance(formatted, dict):
+            formatted = {}
+        snippet = None
+        for field in ("summary", "content"):
+            for candidate in (formatted.get(field), hit.get(field)):
+                if isinstance(candidate, str) and candidate.strip():
+                    snippet = candidate
+                    break
+            if snippet:
+                break
+        if not snippet:
             continue
 
         soup = BeautifulSoup(snippet, "html.parser")
         for unsafe_element in soup(["script", "style"]):
             unsafe_element.decompose()
-        snippet = soup.get_text(" ", strip=True)[:1000]
+        snippet = " ".join(soup.get_text(" ", strip=True).split())[:1000]
         if not snippet:
             continue
 
