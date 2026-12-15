@@ -731,6 +731,17 @@ def extract_main_text(soup: BeautifulSoup) -> str:
     return texts[0] if texts else ""
 
 
+def site_domain(url: str) -> str:
+    """Lowercase hostname without "www.": the key under which the crawler tracks a site."""
+    return (urlparse(url).hostname or "").lower().rstrip(".").removeprefix("www.")
+
+
+def url_in_domain(url: str, domain: str) -> bool:
+    """True for the domain itself and its subdomains."""
+    host = site_domain(url)
+    return host == domain or host.endswith(f".{domain}")
+
+
 class Crawler:  # pylint: disable=too-few-public-methods
     """A web crawler that respects rules and indexes content in Meilisearch."""
 
@@ -771,8 +782,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
             normalized = await validate_public_url(value)
         except ValueError:
             return
-        hostname = (urlparse(normalized).hostname or "").lower().removeprefix("www.").rstrip(".")
-        if hostname != self.start_domain and not hostname.endswith(f".{self.start_domain}"):
+        if not url_in_domain(normalized, self.start_domain):
             return
         if not await self.redis.sismember("crawler:visited_urls", normalized):
             await self.redis.lpush("crawler:queue", normalized)
@@ -1044,7 +1054,6 @@ class Crawler:  # pylint: disable=too-few-public-methods
                         print(f"Geïndexeerd: {url}")
                     except Exception as e:
                         print(f"MEILI ERROR bij indexeren {url}: {e}")
-                        import traceback
                         traceback.print_exc()
 
             # Voeg nieuwe links toe aan de wachtrij, tenzij 'nofollow' is ingesteld.
@@ -1071,8 +1080,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
                         continue
 
                     # Valideer of de link binnen het toegestane domein valt.
-                    link_hostname = parsed_link.hostname.lower().removeprefix("www.").rstrip(".")
-                    is_in_domain = link_hostname == self.start_domain or link_hostname.endswith(f".{self.start_domain}")
+                    is_in_domain = url_in_domain(full_url, self.start_domain)
 
                     # Bewaar bij de EU-site alleen Engelse pagina's.
                     path = parsed_link.path.lower()
@@ -1112,7 +1120,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
             next_url = start_url
             while next_url:
                 pages = max_pages
-                domain = (urlparse(next_url).hostname or "").lower().rstrip(".").removeprefix("www.")
+                domain = site_domain(next_url)
                 if await self.redis.srem(PENDING_REINDEX_KEY, domain):
                     forgotten, _ = await prepare_reindex(self.redis, domain)
                     await self.redis.delete(frontier_key_for(domain))
@@ -1143,7 +1151,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
 
     async def _refresh_pages(self, urls: list[str]) -> None:
         """Fetch indexed pages of one domain again; new links join its saved frontier."""
-        self.start_domain = (urlparse(urls[0]).hostname or "").lower().rstrip(".").removeprefix("www.")
+        self.start_domain = site_domain(urls[0])
         await self.redis.set("crawler:domain", self.start_domain, ex=7200)
         await self.redis.delete("crawler:stop_flag")
         await self.redis.delete("crawler:queue")
@@ -1172,8 +1180,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
     async def _crawl_site(self, start_url: str, max_pages: int) -> bool:
         """Crawl one domain. Returns True when a stop was requested."""
         # Bepaal het hoofddomein voor de scope van de crawl
-        hostname = (urlparse(start_url).hostname or "").lower().rstrip(".")
-        self.start_domain = hostname.removeprefix("www.")
+        self.start_domain = site_domain(start_url)
         max_pages = min(max(int(max_pages), 1), MAX_CRAWL_PAGES)
         await self.redis.set("crawler:domain", self.start_domain, ex=7200)
 
@@ -1273,8 +1280,8 @@ async def oldest_indexed_batch(redis_client) -> list[str]:
     due = await redis_client.zrangebyscore(INDEXED_AT_KEY, "-inf", cutoff, start=0, num=1000)
     if not due:
         return []
-    domain = (urlparse(due[0]).hostname or "").lower().rstrip(".").removeprefix("www.")
-    return [url for url in due if _url_in_domain(url, domain)][:min(limits["pages"], left_today)]
+    domain = site_domain(due[0])
+    return [url for url in due if url_in_domain(url, domain)][:min(limits["pages"], left_today)]
 
 
 async def stalest_frontier_url(redis_client) -> str | None:
@@ -1325,7 +1332,7 @@ REINDEX_URLS_TTL_SECONDS = 2 * 24 * 3600
 
 async def add_pending_site(redis_client, url: str) -> tuple[bool, int]:
     """Queue a site to crawl after the current crawl. Returns (added, waiting_count)."""
-    domain = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    domain = site_domain(url)
     if not await redis_client.sadd("crawler:pending_domains", domain):
         return False, await redis_client.llen("crawler:pending_sites")
     if await redis_client.llen("crawler:pending_sites") >= MAX_PENDING_SITES:
@@ -1338,7 +1345,7 @@ async def add_pending_site(redis_client, url: str) -> tuple[bool, int]:
 async def pop_pending_site(redis_client) -> str | None:
     url = await redis_client.rpop("crawler:pending_sites")
     if url:
-        domain = (urlparse(url).hostname or "").lower().removeprefix("www.")
+        domain = site_domain(url)
         await redis_client.srem("crawler:pending_domains", domain)
     return url
 
@@ -1380,40 +1387,22 @@ async def start_crawl(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if await redis_client.get("crawler:is_running"):
-        active_domain = (await redis_client.get("crawler:domain") or "").lower().removeprefix("www.")
-        incoming_domain = (urlparse(crawl_url).hostname or "").lower().removeprefix("www.")
-        if not active_domain or (incoming_domain != active_domain and not incoming_domain.endswith(f".{active_domain}")):
+    if not await redis_client.set("crawler:is_running", "1", ex=3600, nx=True):
+        active_domain = await redis_client.get("crawler:domain")
+        if not active_domain or not url_in_domain(crawl_url, active_domain):
             return await _pending_response(redis_client, crawl_url)
         queue_size = await redis_client.llen("crawler:queue")
         if queue_size >= MAX_CRAWL_QUEUE:
             raise HTTPException(status_code=429, detail="De crawl-wachtrij is vol. Probeer het later opnieuw.")
         await redis_client.lpush("crawler:queue", crawl_url)
         queue_size += 1
-
         return {
-            "message": (
-                f"URL toegevoegd aan wachtrij (positie {queue_size}). "
-                "Crawl is al bezig."
-            ),
+            "message": f"URL toegevoegd aan wachtrij (positie {queue_size}). Crawl is al bezig.",
             "queue_size": queue_size,
             "status": "queued",
         }
 
-    acquired = await redis_client.set("crawler:is_running", "1", ex=3600, nx=True)
-    if not acquired:
-        active_domain = (await redis_client.get("crawler:domain") or "").lower().removeprefix("www.")
-        incoming_domain = (urlparse(crawl_url).hostname or "").lower().removeprefix("www.")
-        if not active_domain or (incoming_domain != active_domain and not incoming_domain.endswith(f".{active_domain}")):
-            return await _pending_response(redis_client, crawl_url)
-        queue_size = await redis_client.llen("crawler:queue")
-        if queue_size >= MAX_CRAWL_QUEUE:
-            raise HTTPException(status_code=429, detail="De crawl-wachtrij is vol. Probeer het later opnieuw.")
-        await redis_client.lpush("crawler:queue", crawl_url)
-        return {"message": "URL toegevoegd aan de crawl-wachtrij.", "queue_size": queue_size + 1, "status": "queued"}
-
-    crawl_domain = (urlparse(crawl_url).hostname or "").lower().removeprefix("www.")
-    await redis_client.set("crawler:domain", crawl_domain, ex=7200)
+    await redis_client.set("crawler:domain", site_domain(crawl_url), ex=7200)
 
     crawler = Crawler(meili_index, redis_client)
     background_tasks.add_task(
@@ -1468,11 +1457,6 @@ def require_admin_key(request: Request) -> None:
         )
 
 
-def _url_in_domain(url: str, domain: str) -> bool:
-    host = (urlparse(url).hostname or "").lower().rstrip(".").removeprefix("www.")
-    return host == domain or host.endswith(f".{domain}")
-
-
 async def prepare_reindex(redis_client, domain: str) -> tuple[int, int]:
     """Forget the visited URLs of one domain so the crawler fetches them again.
 
@@ -1483,11 +1467,11 @@ async def prepare_reindex(redis_client, domain: str) -> tuple[int, int]:
     pattern = f"*{domain}*"
     visited = [
         url async for url in redis_client.sscan_iter("crawler:visited_urls", match=pattern)
-        if _url_in_domain(url, domain)
+        if url_in_domain(url, domain)
     ]
     indexed = [
         url async for url in redis_client.sscan_iter("crawler:indexed_urls", match=pattern)
-        if _url_in_domain(url, domain)
+        if url_in_domain(url, domain)
     ]
     for start in range(0, len(visited), 500):
         await redis_client.srem("crawler:visited_urls", *visited[start:start + 500])
@@ -1520,7 +1504,7 @@ async def reindex_site(
         crawl_url = await validate_public_url(reindex_request.url.strip())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    domain = (urlparse(crawl_url).hostname or "").lower().rstrip(".").removeprefix("www.")
+    domain = site_domain(crawl_url)
 
     # Never interfere with a running crawl: wait in line. Crawler.run forgets the
     # domain's visited URLs only when its turn comes.
@@ -1774,9 +1758,13 @@ def _limit_summary_length(response: str) -> str:
 
 
 @app.get("/api/benchmark/seo-geo")
-async def benchmark_seo_geo(url: str = None):
+async def benchmark_seo_geo(request: Request, url: str = None):
     """Return separate on-page SEO and local GEO audit scores."""
     if url:
+        # Generous per IP: the PSA site calls this from a few shared server addresses.
+        await enforce_request_rate_limit(
+            request, "seo-geo-scan", limit=60, window_seconds=60, global_limit=120
+        )
         try:
             return await scan_seo_geo_page(url)
         except ValueError as exc:
@@ -1971,181 +1959,3 @@ async def get_dashboard():
 # ============================================
 # SERVER-SIDE SEO RENDERING
 # ============================================
-
-@app.get("/seo/render")
-async def render_page_with_seo(
-    content: str,
-    url: str = None,
-    language: str = "nl",
-    template: str = "default"
-):
-    """
-    Genereert een complete HTML pagina met SEO metadata server-side.
-    Perfect voor statische pages met automatische SEO.
-    """
-    try:
-        # Genereer SEO data via OpenAI
-        from openai import AsyncOpenAI
-        client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        
-        prompt = f"Genereer SEO metadata (taal: {language}). Content: {content[:1000]}. Return JSON: {{title, meta_description, keywords, score}}"
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": "SEO expert. Return ALLEEN JSON."},
-                {"role": "user", "content": prompt}
-            ],
-            response_format={"type": "json_object"}
-        )
-        
-        import json
-        seo_data = json.loads(response.choices[0].message.content)
-        
-        # Kies template
-        if template == "default":
-            html = generate_default_template(seo_data, content, url)
-        elif template == "minimal":
-            html = generate_minimal_template(seo_data, content)
-        else:
-            html = generate_default_template(seo_data, content, url)
-        
-        return HTMLResponse(content=html, status_code=200)
-        
-    except Exception as e:
-        print(f"SEO render fout: {e}")
-        # Fallback naar simpele template
-        words = content.split()[:10]
-        title = " ".join(words)
-        html = f"""<!DOCTYPE html>
-<html lang="{language}">
-<head>
-    <meta charset="UTF-8">
-    <title>{title}</title>
-    <meta name="description" content="{content[:160]}">
-</head>
-<body>
-    <article>{content}</article>
-</body>
-</html>"""
-        return HTMLResponse(content=html, status_code=200)
-
-
-def generate_default_template(seo_data: dict, content: str, url: str = None):
-    """Genereert een complete HTML pagina met SEO metadata."""
-    title = seo_data.get("title", "Pagina")[:60]
-    description = seo_data.get("meta_description", "")[:160]
-    keywords = ", ".join(seo_data.get("keywords", []))
-    score = seo_data.get("score", 0)
-    
-    url = url or "https://api.fajaede.eu"
-    
-    return f"""<!DOCTYPE html>
-<html lang="nl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
-    <!-- SEO Metadata -->
-    <title>{title}</title>
-    <meta name="description" content="{description}">
-    <meta name="keywords" content="{keywords}">
-    <meta name="robots" content="index, follow">
-    
-    <!-- Open Graph / Social Media -->
-    <meta property="og:title" content="{title}">
-    <meta property="og:description" content="{description}">
-    <meta property="og:type" content="website">
-    <meta property="og:url" content="{url}">
-    <meta property="og:site_name" content="Europese Zoekmachine">
-    
-    <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="{title}">
-    <meta name="twitter:description" content="{description}">
-    
-    <!-- Canonical URL -->
-    <link rel="canonical" href="{url}">
-    
-    <style>
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 40px 20px;
-            line-height: 1.6;
-            color: #333;
-        }}
-        header {{
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 40px;
-            border-radius: 12px;
-            margin-bottom: 40px;
-            text-align: center;
-        }}
-        header h1 {{
-            margin: 0;
-            font-size: 2.5em;
-        }}
-        article {{
-            background: #f8f9fa;
-            padding: 30px;
-            border-radius: 8px;
-            border-left: 4px solid #667eea;
-        }}
-        .seo-badge {{
-            display: inline-block;
-            background: #4caf50;
-            color: white;
-            padding: 6px 12px;
-            border-radius: 20px;
-            font-size: 12px;
-            margin-top: 10px;
-        }}
-        footer {{
-            margin-top: 60px;
-            padding-top: 20px;
-            border-top: 2px solid #e0e0e0;
-            text-align: center;
-            color: #666;
-            font-size: 14px;
-        }}
-    </style>
-</head>
-<body>
-    <header>
-        <h1>{title}</h1>
-        <span class="seo-badge">✅ SEO Score: {score}/100</span>
-    </header>
-    
-    <article>
-        {content}
-    </article>
-    
-    <footer>
-        <p>Gegenereerd met Europese Zoekmachine API</p>
-        <p>SEO Score: {score}/100 | Keywords: {keywords}</p>
-    </footer>
-</body>
-</html>"""
-
-
-def generate_minimal_template(seo_data: dict, content: str):
-    """Genereert een minimale HTML pagina."""
-    title = seo_data.get("title", "Pagina")[:60]
-    description = seo_data.get("meta_description", "")[:160]
-    
-    return f"""<!DOCTYPE html>
-<html lang="nl">
-<head>
-    <meta charset="UTF-8">
-    <title>{title}</title>
-    <meta name="description" content="{description}">
-</head>
-<body>
-    <article>
-        <h1>{title}</h1>
-        {content}
-    </article>
-</body>
-</html>"""

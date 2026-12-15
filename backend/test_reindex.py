@@ -414,5 +414,46 @@ class CrawlFrontierTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.redis.exists(main.frontier_key_for("fd.nl")))
 
 
+class StartCrawlTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.redis = FakeRedis()
+        self.app = FastAPI()
+        self.app.state.redis_client = self.redis
+        self.app.state.meili_index = AsyncMock()
+        for patcher in (
+            patch.object(main, "validate_public_url", AsyncMock(side_effect=lambda url: url)),
+            patch.object(main, "enforce_request_rate_limit", AsyncMock()),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def call(self, url):
+        tasks = BackgroundTasks()
+        response = await main.start_crawl(main.CrawlRequest(url=url), make_request(self.app), tasks)
+        return response["status"], len(tasks.tasks)
+
+    async def test_started_then_same_site_queued_then_other_site_pending(self):
+        self.assertEqual(await self.call("https://www.fd.nl/"), ("started", 1))
+        self.assertEqual(self.redis.values["crawler:domain"], "fd.nl")
+        self.assertEqual(await self.call("https://beurs.fd.nl/x"), ("queued", 0))
+        self.assertEqual(await self.call("https://notfd.nl/"), ("pending", 0))
+        self.assertEqual(self.redis.lists["crawler:queue"], ["https://beurs.fd.nl/x"])
+        self.assertEqual(self.redis.lists["crawler:pending_sites"], ["https://notfd.nl/"])
+
+
+class ExposedEndpointTests(unittest.IsolatedAsyncioTestCase):
+    def test_seo_render_is_gone(self):
+        self.assertNotIn("/seo/render", main.app.openapi()["paths"])
+
+    async def test_scan_is_rate_limited_before_fetching(self):
+        limited = AsyncMock(side_effect=HTTPException(status_code=429))
+        scan = AsyncMock()
+        with patch.object(main, "enforce_request_rate_limit", limited), patch.object(
+            main, "scan_seo_geo_page", scan
+        ), self.assertRaises(HTTPException):
+            await main.benchmark_seo_geo(make_request(FastAPI()), "https://fd.nl/")
+        scan.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
