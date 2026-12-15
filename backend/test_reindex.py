@@ -198,7 +198,7 @@ class ReindexEndpointTests(unittest.IsolatedAsyncioTestCase):
     async def call(self, admin_key="test-admin"):
         tasks = BackgroundTasks()
         response = await main.reindex_site(
-            main.ReindexRequest(url="https://www.fd.nl/"),
+            main.CrawlRequest(url="https://www.fd.nl/"),
             make_request(self.app, admin_key),
             tasks,
         )
@@ -252,8 +252,7 @@ class ReindexEndpointTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response["status"], "started")
         self.assertEqual(response["domain"], "fd.nl")
-        self.assertEqual(response["forgotten_urls"], 1)
-        self.assertEqual(response["refreshing_indexed_urls"], 1)
+        self.assertIn("fd.nl", self.redis.sets[main.PENDING_REINDEX_KEY])
         self.assertEqual(self.redis.values["crawler:domain"], "fd.nl")
         self.assertEqual(len(tasks.tasks), 1)
         self.assertEqual(tasks.tasks[0].args, ("https://www.fd.nl/",))
@@ -399,18 +398,13 @@ class CrawlFrontierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.redis.lists[main.frontier_key_for("trouw.nl")], ["https://trouw.nl/x"])
 
     async def test_reindex_starts_over(self):
-        app = FastAPI()
-        app.state.redis_client = self.redis
-        app.state.meili_index = AsyncMock()
         await self.redis.rpush(main.frontier_key_for("fd.nl"), "https://fd.nl/deep")
+        await self.redis.sadd("crawler:visited_urls", "https://fd.nl/")
+        await self.redis.sadd(main.PENDING_REINDEX_KEY, "fd.nl")
 
-        with patch.dict(os.environ, {"ADMIN_API_KEY": "k"}), patch.object(
-            main, "validate_public_url", AsyncMock(side_effect=lambda url: url)
-        ):
-            await main.reindex_site(
-                main.ReindexRequest(url="https://fd.nl/"), make_request(app, "k"), BackgroundTasks()
-            )
+        await self.crawler.run("https://fd.nl/", lock_acquired=True)
 
+        self.assertEqual(self.processed, ["https://fd.nl/"])
         self.assertFalse(await self.redis.exists(main.frontier_key_for("fd.nl")))
 
 
@@ -453,6 +447,78 @@ class ExposedEndpointTests(unittest.IsolatedAsyncioTestCase):
         ), self.assertRaises(HTTPException):
             await main.benchmark_seo_geo(make_request(FastAPI()), "https://fd.nl/")
         scan.assert_not_awaited()
+
+
+class NewsRoundTests(unittest.IsolatedAsyncioTestCase):
+    HOME, ECONOMY, POLITICS = "https://fd.nl/", "https://fd.nl/economie", "https://fd.nl/politiek"
+
+    def setUp(self):
+        self.redis = FakeRedis()
+        self.redis.sets["crawler:indexed_urls"] = {
+            self.HOME, self.ECONOMY, self.POLITICS,
+            "https://fd.nl/economie/123/artikel", "https://fd.nl/artikel-1582", "https://fd.nl/een-lang-los-artikel",
+            "https://beurs.fd.nl/aandelen", "https://notfd.nl/economie", "https://fd.nl/zoek?q=x",
+        }
+        self.redis.sets["crawler:visited_urls"] = {self.HOME, self.ECONOMY, self.POLITICS, "https://fd.nl/oud"}
+        self.links = {
+            self.HOME: ["https://fd.nl/h1", "https://fd.nl/h2", "https://fd.nl/h3", "https://fd.nl/oud"],
+            self.ECONOMY: ["https://fd.nl/e1", "https://fd.nl/h1"],
+            self.POLITICS: ["https://fd.nl/p1"],
+        }
+        self.processed = []
+        self.crawler = main.Crawler(AsyncMock(), self.redis)
+
+        async def fake_process_page(url):
+            self.assertFalse(await self.redis.sismember("crawler:visited_urls", url))
+            await self.redis.sadd("crawler:visited_urls", url)
+            self.processed.append(url)
+            for link in self.links.get(url, []):
+                if not await self.redis.sismember("crawler:visited_urls", link):
+                    await self.redis.lpush("crawler:queue", link)
+
+        self.crawler._process_page = fake_process_page
+
+    async def run_news(self):
+        await self.redis.sadd(main.PENDING_NEWS_KEY, "fd.nl")
+        await self.crawler.run(self.HOME, lock_acquired=True)
+
+    async def test_only_overview_pages_and_new_links_in_turn(self):
+        await self.redis.rpush(main.frontier_key_for("fd.nl"), "https://fd.nl/deep")
+
+        await self.run_news()
+
+        self.assertEqual(self.processed, [
+            self.HOME, self.ECONOMY, self.POLITICS,
+            "https://fd.nl/h1", "https://fd.nl/e1", "https://fd.nl/p1", "https://fd.nl/h2", "https://fd.nl/h3",
+        ])
+        self.assertIn("https://fd.nl/oud", self.redis.sets["crawler:visited_urls"])
+        self.assertEqual(self.redis.lists[main.frontier_key_for("fd.nl")], ["https://fd.nl/deep"])
+        self.assertFalse(await self.redis.exists("crawler:is_running"))
+
+    async def test_page_limit_and_leftovers_join_the_back_of_the_frontier(self):
+        await self.redis.rpush(main.frontier_key_for("fd.nl"), "https://fd.nl/deep")
+
+        with patch.object(main, "MAX_CRAWL_PAGES", 5), patch.object(main, "MAX_CRAWL_QUEUE", 3):
+            await self.run_news()
+
+        self.assertEqual(len(self.processed), 5)
+        frontier = self.redis.lists[main.frontier_key_for("fd.nl")]
+        self.assertEqual(frontier, ["https://fd.nl/h2", "https://fd.nl/p1", "https://fd.nl/deep"])
+
+    async def test_endpoint_needs_admin_and_marks_the_site(self):
+        app = FastAPI()
+        app.state.redis_client, app.state.meili_index = self.redis, AsyncMock()
+        self.redis.values["crawler:is_running"] = "1"
+        with patch.dict(os.environ, {"ADMIN_API_KEY": "k"}), patch.object(
+            main, "validate_public_url", AsyncMock(side_effect=lambda url: url)
+        ):
+            body = main.CrawlRequest(url=self.HOME)
+            with self.assertRaises(HTTPException) as raised:
+                await main.news_round(body, make_request(app), BackgroundTasks())
+            response = await main.news_round(body, make_request(app, "k"), BackgroundTasks())
+        self.assertEqual(raised.exception.status_code, 401)
+        self.assertEqual(response["status"], "pending")
+        self.assertEqual(self.redis.sets[main.PENDING_NEWS_KEY], {"fd.nl"})
 
 
 if __name__ == "__main__":
