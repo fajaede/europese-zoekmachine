@@ -85,7 +85,38 @@ class RefreshOldestTests(unittest.IsolatedAsyncioTestCase):
 
         batch = await main.oldest_indexed_batch(self.redis)
 
-        self.assertEqual(batch, ["https://b.nl/1"])
+        self.assertEqual(batch, ["https://b.nl/1", "https://www.a.nl/2"])
+
+    async def test_one_turn_fills_up_with_pages_of_the_next_sites(self):
+        crawler = main.Crawler(AsyncMock(), self.redis)
+        visits = []
+
+        async def visit(url):
+            visits.append((crawler.start_domain, url))
+
+        crawler._process_page = visit
+        with patch.dict(os.environ, {"INDEX_FEEDER_PAGES": "2"}):
+            self.assertEqual(len(await main.oldest_indexed_batch(self.redis)), 2)
+        await crawler.run_refresh()
+
+        self.assertEqual(visits, [
+            ("a.nl", "https://a.nl/1"), ("a.nl", "https://www.a.nl/2"), ("b.nl", "https://b.nl/1"),
+        ])
+
+    async def test_stop_during_the_last_page_of_a_site_skips_the_next_sites(self):
+        self.redis.sets["crawler:indexed_urls"] = {"https://a.nl/1", "https://b.nl/1"}
+        crawler = main.Crawler(AsyncMock(), self.redis)
+        visits = []
+
+        async def visit(url):
+            visits.append(url)
+            await self.redis.set("crawler:stop_flag", "1")
+
+        crawler._process_page = visit
+        await crawler.run_refresh()
+
+        self.assertEqual(visits, ["https://a.nl/1"])
+        self.assertFalse(await self.redis.exists("crawler:is_running"))
 
     async def test_refresh_visits_each_page_once_even_when_it_fails(self):
         processed = []

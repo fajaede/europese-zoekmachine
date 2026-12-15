@@ -1151,8 +1151,11 @@ class Crawler:  # pylint: disable=too-few-public-methods
         """Re-crawl one batch of the oldest indexed pages. The caller holds the crawl lock."""
         try:
             urls = await oldest_indexed_batch(self.redis)
-            if urls:
-                await self._refresh_pages(urls)
+            stopped = False
+            while urls and not stopped:
+                domain = site_domain(urls[0])
+                stopped = await self._refresh_pages([url for url in urls if url_in_domain(url, domain)])
+                urls = [url for url in urls if not url_in_domain(url, domain)]
         finally:
             await self.redis.delete("crawler:is_running")
             await self.redis.delete("crawler:domain")
@@ -1216,8 +1219,11 @@ class Crawler:  # pylint: disable=too-few-public-methods
         print(f"Nieuwsronde klaar: {fetched} nieuwe pagina's bezocht op {self.start_domain}.")
         return stopped
 
-    async def _refresh_pages(self, urls: list[str]) -> None:
-        """Fetch indexed pages of one domain again; new links join its saved frontier."""
+    async def _refresh_pages(self, urls: list[str]) -> bool:
+        """Fetch indexed pages of one domain again; new links join its saved frontier.
+
+        Returns True when a stop was requested.
+        """
         self.start_domain = site_domain(urls[0])
         await self.redis.set("crawler:domain", self.start_domain, ex=7200)
         await self.redis.delete("crawler:stop_flag")
@@ -1240,6 +1246,8 @@ class Crawler:  # pylint: disable=too-few-public-methods
             refreshed += 1
         await self._save_frontier(frontier_key)
         print(f"{refreshed} oude pagina's opnieuw bezocht op {self.start_domain}.")
+        # Also when the request came during the last page of this site.
+        return bool(await self.redis.get("crawler:stop_flag"))
 
     async def _crawl_site(self, start_url: str, max_pages: int) -> bool:
         """Crawl one domain. Returns True when a stop was requested."""
@@ -1341,7 +1349,7 @@ def refresh_day_key() -> str:
 
 
 async def oldest_indexed_batch(redis_client) -> list[str]:
-    """The oldest indexed pages of one domain that are due for a refresh, within the daily limit."""
+    """The oldest indexed pages that are due for a refresh, of any site, within the daily limit."""
     limits = index_feeder.settings()
     left_today = limits["refresh_per_day"] - int(await redis_client.get(refresh_day_key()) or 0)
     if left_today <= 0:
@@ -1359,11 +1367,9 @@ async def oldest_indexed_batch(redis_client) -> list[str]:
         await redis_client.set(INDEXED_AT_BACKFILLED_KEY, "1")
 
     cutoff = time.time() - limits["refresh_after_days"] * 24 * 3600
-    due = await redis_client.zrangebyscore(INDEXED_AT_KEY, "-inf", cutoff, start=0, num=1000)
-    if not due:
-        return []
-    domain = site_domain(due[0])
-    return [url for url in due if url_in_domain(url, domain)][:min(limits["pages"], left_today)]
+    return await redis_client.zrangebyscore(
+        INDEXED_AT_KEY, "-inf", cutoff, start=0, num=min(limits["pages"], left_today)
+    )
 
 
 async def stalest_frontier_url(redis_client) -> str | None:
