@@ -225,12 +225,14 @@ async def lifespan(fastapi_app: FastAPI):
             await asyncio.sleep(index_feeder.settings()["interval_seconds"])
             try:
                 rc, mi = fastapi_app.state.redis_client, fastapi_app.state.meili_index
-                if not rc or not mi or await rc.get("crawler:is_running") or await rc.llen("crawler:pending_sites"):
+                if not rc or not mi or await rc.get("crawler:is_running"):
                     continue
                 if not await rc.set("crawler:is_running", "1", ex=3600, nx=True):
                     continue
                 try:
-                    picked = await pick_feeder_site(rc)
+                    # Sites left waiting after a stop or restart go first.
+                    waiting_url = await pop_pending_site(rc)
+                    picked = ("pending", waiting_url) if waiting_url else await pick_feeder_site(rc)
                 except Exception:
                     await rc.delete("crawler:is_running")
                     raise
@@ -238,8 +240,12 @@ async def lifespan(fastapi_app: FastAPI):
                     await rc.delete("crawler:is_running")
                     continue
                 kind, url = picked
-                print(f"Index feeder ({'nieuwe site' if kind == 'new' else 'verder met bewaarde URLs'}): {url}")
-                await Crawler(mi, rc).run(url, max_pages=index_feeder.settings()["pages"], lock_acquired=True)
+                print(f"Index feeder ({FEEDER_KIND_LABELS[kind]}): {url}")
+                if kind == "refresh":
+                    await Crawler(mi, rc).run_refresh()
+                    continue
+                pages = MAX_CRAWL_PAGES if kind == "pending" else index_feeder.settings()["pages"]
+                await Crawler(mi, rc).run(url, max_pages=pages, lock_acquired=True)
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 print(f"Index feeder failed: {type(exc).__name__}: {exc}")
 
@@ -804,6 +810,10 @@ class Crawler:  # pylint: disable=too-few-public-methods
         self.robot_parsers[domain] = rp
         return rp
 
+    async def _mark_indexed(self, url: str) -> None:
+        await self.redis.sadd("crawler:indexed_urls", url)
+        await self.redis.zadd(INDEXED_AT_KEY, {url: time.time()})
+
     async def _drop_from_index(self, url: str, reason: str) -> None:
         """Remove a page that no longer qualifies (thin or noindex) from the index.
 
@@ -812,6 +822,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
         """
         try:
             await self.meili_index.delete_document(hashlib.sha256(url.encode()).hexdigest())
+            await self.redis.zrem(INDEXED_AT_KEY, url)
             if await self.redis.srem("crawler:indexed_urls", url):
                 print(f"Uit de index verwijderd ({reason}): {url}")
         except (meili_errors.MeilisearchError, httpx.RequestError) as error:
@@ -876,7 +887,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
                 return
 
             await self.meili_index.add_documents([document])
-            await self.redis.sadd("crawler:indexed_urls", url)
+            await self._mark_indexed(url)
             print(f"PDF Geïndexeerd: {url}")
         except (pypdf_errors.PdfReadError, IOError, ValueError, TypeError) as e:
             print(f"Fout bij het lezen of parsen van PDF {url}.")
@@ -1029,7 +1040,7 @@ class Crawler:  # pylint: disable=too-few-public-methods
 
                     try:
                         await self.meili_index.add_documents([document])
-                        await self.redis.sadd("crawler:indexed_urls", url)
+                        await self._mark_indexed(url)
                         print(f"Geïndexeerd: {url}")
                     except Exception as e:
                         print(f"MEILI ERROR bij indexeren {url}: {e}")
@@ -1100,7 +1111,14 @@ class Crawler:  # pylint: disable=too-few-public-methods
         try:
             next_url = start_url
             while next_url:
-                stopped = await self._crawl_site(next_url, max_pages)
+                pages = max_pages
+                domain = (urlparse(next_url).hostname or "").lower().rstrip(".").removeprefix("www.")
+                if await self.redis.srem(PENDING_REINDEX_KEY, domain):
+                    forgotten, _ = await prepare_reindex(self.redis, domain)
+                    await self.redis.delete(frontier_key_for(domain))
+                    pages = MAX_CRAWL_PAGES
+                    print(f"Herindexering uit de wachtrij: {domain} ({forgotten} URL's vergeten).")
+                stopped = await self._crawl_site(next_url, pages)
                 if stopped:
                     break
                 next_url = await pop_pending_site(self.redis)
@@ -1112,6 +1130,44 @@ class Crawler:  # pylint: disable=too-few-public-methods
             await self.redis.delete("crawler:is_running")
             await self.redis.delete("crawler:domain")
             print("Crawl-sessie voltooid.")
+
+    async def run_refresh(self) -> None:
+        """Re-crawl one batch of the oldest indexed pages. The caller holds the crawl lock."""
+        try:
+            urls = await oldest_indexed_batch(self.redis)
+            if urls:
+                await self._refresh_pages(urls)
+        finally:
+            await self.redis.delete("crawler:is_running")
+            await self.redis.delete("crawler:domain")
+
+    async def _refresh_pages(self, urls: list[str]) -> None:
+        """Fetch indexed pages of one domain again; new links join its saved frontier."""
+        self.start_domain = (urlparse(urls[0]).hostname or "").lower().rstrip(".").removeprefix("www.")
+        await self.redis.set("crawler:domain", self.start_domain, ex=7200)
+        await self.redis.delete("crawler:stop_flag")
+        await self.redis.delete("crawler:queue")
+        frontier_key = frontier_key_for(self.start_domain)
+        if await self.redis.exists(frontier_key):
+            await self.redis.rename(frontier_key, "crawler:queue")
+
+        refreshed = 0
+        for url in urls:
+            if await self.redis.get("crawler:stop_flag"):
+                print("Stopverzoek ontvangen, verversen wordt gestopt.")
+                break
+            # Count the attempt first: an unreachable page must not stay "oldest" forever.
+            await self.redis.zadd(INDEXED_AT_KEY, {url: time.time()})
+            day_key = refresh_day_key()
+            await self.redis.incrby(day_key, 1)
+            await self.redis.expire(day_key, 2 * 24 * 3600)
+            await self.redis.sadd(REINDEX_URLS_KEY, url)
+            await self.redis.expire(REINDEX_URLS_KEY, REINDEX_URLS_TTL_SECONDS)
+            await self.redis.srem("crawler:visited_urls", url)
+            await self._process_page(url)
+            refreshed += 1
+        await self._save_frontier(frontier_key)
+        print(f"{refreshed} oude pagina's opnieuw bezocht op {self.start_domain}.")
 
     async def _crawl_site(self, start_url: str, max_pages: int) -> bool:
         """Crawl one domain. Returns True when a stop was requested."""
@@ -1178,6 +1234,47 @@ def frontier_key_for(domain: str) -> str:
 
 
 FEEDER_TURN_KEY = "crawler:feeder:last_kind"
+FEEDER_KINDS = ("new", "frontier", "refresh")
+FEEDER_KIND_LABELS = {
+    "new": "nieuwe site",
+    "frontier": "verder met bewaarde URLs",
+    "refresh": "oudste pagina's verversen",
+    "pending": "wachtende site",
+}
+# Sorted set: indexed URL -> unix time of the last (attempted) indexing; 0 = before this was tracked.
+INDEXED_AT_KEY = "crawler:indexed_at"
+INDEXED_AT_BACKFILLED_KEY = "crawler:indexed_at:backfilled"
+PENDING_REINDEX_KEY = "crawler:pending_reindex"
+
+
+def refresh_day_key() -> str:
+    return f"crawler:refreshed:{time.strftime('%Y-%m-%d', time.gmtime())}"
+
+
+async def oldest_indexed_batch(redis_client) -> list[str]:
+    """The oldest indexed pages of one domain that are due for a refresh, within the daily limit."""
+    limits = index_feeder.settings()
+    left_today = limits["refresh_per_day"] - int(await redis_client.get(refresh_day_key()) or 0)
+    if left_today <= 0:
+        return []
+    if not await redis_client.get(INDEXED_AT_BACKFILLED_KEY):
+        # Once: pages indexed before timestamps existed count as oldest.
+        batch: dict[str, float] = {}
+        async for url in redis_client.sscan_iter("crawler:indexed_urls"):
+            batch[url] = 0
+            if len(batch) >= 500:
+                await redis_client.zadd(INDEXED_AT_KEY, batch, nx=True)
+                batch = {}
+        if batch:
+            await redis_client.zadd(INDEXED_AT_KEY, batch, nx=True)
+        await redis_client.set(INDEXED_AT_BACKFILLED_KEY, "1")
+
+    cutoff = time.time() - limits["refresh_after_days"] * 24 * 3600
+    due = await redis_client.zrangebyscore(INDEXED_AT_KEY, "-inf", cutoff, start=0, num=1000)
+    if not due:
+        return []
+    domain = (urlparse(due[0]).hostname or "").lower().rstrip(".").removeprefix("www.")
+    return [url for url in due if _url_in_domain(url, domain)][:min(limits["pages"], left_today)]
 
 
 async def stalest_frontier_url(redis_client) -> str | None:
@@ -1195,26 +1292,33 @@ async def stalest_frontier_url(redis_client) -> str | None:
 
 
 async def pick_feeder_site(redis_client) -> tuple[str, str] | None:
-    """The index feeder's next crawl: ("new", url) or ("frontier", url), or None.
+    """The index feeder's next crawl: (kind, url) with kind from FEEDER_KINDS, or None.
 
-    Alternates between a new benchmark domain (daily limit, see index_feeder) and
-    continuing the stalest saved frontier, so known sites also get crawled deeper.
-    Falls back to whichever is available. INDEX_FEEDER_RESUME=0 disables resuming.
+    Takes turns: a new benchmark domain (daily limit, see index_feeder), continuing
+    the stalest saved frontier, and refreshing the oldest indexed pages. A kind with
+    nothing to do is skipped. INDEX_FEEDER_RESUME=0 disables resuming,
+    INDEX_FEEDER_REFRESH_PER_DAY=0 disables refreshing.
     """
     resume = os.getenv("INDEX_FEEDER_RESUME", "1") != "0"
-    order = ("frontier", "new") if await redis_client.get(FEEDER_TURN_KEY) == "new" else ("new", "frontier")
-    for kind in order:
+    last = await redis_client.get(FEEDER_TURN_KEY)
+    turn = FEEDER_KINDS.index(last) + 1 if last in FEEDER_KINDS else 0
+    has_disk = index_feeder.disk_ok(index_feeder.settings()["min_free_gb"])
+    for kind in FEEDER_KINDS[turn:] + FEEDER_KINDS[:turn]:
         if kind == "new":
             site = await asyncio.to_thread(index_feeder.next_site)
             url = site["url"] if site else None
-        elif resume and index_feeder.disk_ok(index_feeder.settings()["min_free_gb"]):
+        elif kind == "frontier" and resume and has_disk:
             url = await stalest_frontier_url(redis_client)
+        elif kind == "refresh" and has_disk:
+            url = next(iter(await oldest_indexed_batch(redis_client)), None)
         else:
             url = None
         if url:
             await redis_client.set(FEEDER_TURN_KEY, kind)
             return kind, url
     return None
+
+
 REINDEX_URLS_KEY = "crawler:reindex_urls"
 REINDEX_URLS_TTL_SECONDS = 2 * 24 * 3600
 
@@ -1418,12 +1522,22 @@ async def reindex_site(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     domain = (urlparse(crawl_url).hostname or "").lower().rstrip(".").removeprefix("www.")
 
-    # Never interfere with a running crawl: its queue and domain belong to another site.
+    # Never interfere with a running crawl: wait in line. Crawler.run forgets the
+    # domain's visited URLs only when its turn comes.
     if not await redis_client.set("crawler:is_running", "1", ex=3600, nx=True):
-        raise HTTPException(
-            status_code=409,
-            detail="Er draait al een crawl. Probeer het opnieuw zodra /api/crawl/status 'inactief' toont.",
-        )
+        await redis_client.sadd(PENDING_REINDEX_KEY, domain)
+        try:
+            _, waiting = await add_pending_site(redis_client, crawl_url)
+        except HTTPException:
+            await redis_client.srem(PENDING_REINDEX_KEY, domain)
+            raise
+        return {
+            "status": "pending",
+            "domain": domain,
+            "pending_sites": waiting,
+            "max_pages": MAX_CRAWL_PAGES,
+            "message": f"Er draait al een crawl. De herindexering van {domain} start vanzelf daarna.",
+        }
     try:
         forgotten, refreshing = await prepare_reindex(redis_client, domain)
         # A re-index starts over from the given URL, not from where the last crawl stopped.
@@ -1490,6 +1604,8 @@ async def reset_crawl(request: Request):
         "crawler:pending_sites",
         "crawler:pending_domains",
         REINDEX_URLS_KEY,
+        PENDING_REINDEX_KEY,
+        INDEXED_AT_KEY,
     )
     frontier_keys = [key async for key in redis_client.scan_iter(match=frontier_key_for("*"))]
     if frontier_keys:

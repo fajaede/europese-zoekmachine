@@ -1,6 +1,7 @@
 import os
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from backend import main
 from backend.benchmark import index_feeder
@@ -63,6 +64,73 @@ class FeederResumeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await main.pick_feeder_site(self.redis))
         with patch.object(index_feeder, "disk_ok", return_value=False):
             self.assertIsNone(await main.pick_feeder_site(self.redis))
+
+
+class RefreshOldestTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.redis = FakeRedis()
+        self.redis.sets["crawler:indexed_urls"] = {"https://a.nl/1", "https://www.a.nl/2", "https://b.nl/1"}
+        for patcher in (
+            patch.object(index_feeder, "next_site", return_value=None),
+            patch.object(index_feeder, "disk_ok", return_value=True),
+            patch.dict(os.environ, {
+                "INDEX_FEEDER_REFRESH_PER_DAY": "1000", "INDEX_FEEDER_REFRESH_AFTER_DAYS": "30",
+            }),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def test_untracked_pages_are_due_and_recent_pages_are_not(self):
+        await self.redis.zadd(main.INDEXED_AT_KEY, {"https://a.nl/1": time.time()})
+
+        batch = await main.oldest_indexed_batch(self.redis)
+
+        self.assertEqual(batch, ["https://b.nl/1"])
+
+    async def test_refresh_visits_each_page_once_even_when_it_fails(self):
+        processed = []
+        for _ in range(3):
+            crawler = main.Crawler(AsyncMock(), self.redis)
+            crawler._process_page = AsyncMock(side_effect=processed.append)
+            await crawler.run_refresh()
+
+        self.assertEqual(sorted(processed), sorted(self.redis.sets["crawler:indexed_urls"]))
+        self.assertEqual(await main.oldest_indexed_batch(self.redis), [])
+        self.assertEqual(await self.redis.get(main.refresh_day_key()), "3")
+
+    async def test_refresh_lets_unchanged_pages_through_and_keeps_the_frontier(self):
+        url = "https://b.nl/1"
+        self.redis.sets["crawler:indexed_urls"] = {url}
+        self.redis.sets["crawler:visited_urls"] = {url}
+        await self.redis.rpush(main.frontier_key_for("b.nl"), "https://b.nl/deep")
+        crawler = main.Crawler(AsyncMock(), self.redis)
+
+        async def check(page):
+            self.assertFalse(await self.redis.sismember("crawler:visited_urls", page))
+            self.assertTrue(await self.redis.sismember(main.REINDEX_URLS_KEY, page))
+
+        crawler._process_page = AsyncMock(side_effect=check)
+        await crawler.run_refresh()
+
+        crawler._process_page.assert_awaited_once_with(url)
+        self.assertEqual(self.redis.lists[main.frontier_key_for("b.nl")], ["https://b.nl/deep"])
+
+    async def test_daily_limit_and_off_switch(self):
+        with patch.dict(os.environ, {"INDEX_FEEDER_REFRESH_PER_DAY": "1"}):
+            self.assertEqual(len(await main.oldest_indexed_batch(self.redis)), 1)
+            await self.redis.incrby(main.refresh_day_key(), 1)
+            self.assertEqual(await main.oldest_indexed_batch(self.redis), [])
+        with patch.dict(os.environ, {"INDEX_FEEDER_REFRESH_PER_DAY": "0"}):
+            self.assertIsNone(await main.pick_feeder_site(self.redis))
+
+    async def test_feeder_takes_turns_between_frontier_and_refresh(self):
+        key = main.frontier_key_for("menen.be")
+        await self.redis.rpush(key, "https://menen.be/x")
+        await self.redis.expire(key, 1000)
+
+        kinds = [(await main.pick_feeder_site(self.redis))[0] for _ in range(4)]
+
+        self.assertEqual(kinds, ["frontier", "refresh", "frontier", "refresh"])
 
 
 class FeederIntervalTests(unittest.TestCase):

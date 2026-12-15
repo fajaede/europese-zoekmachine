@@ -17,6 +17,7 @@ class FakeRedis:
         self.sets: dict[str, set[str]] = {}
         self.values: dict[str, str] = {}
         self.lists: dict[str, list[str]] = {}
+        self.zsets: dict[str, dict[str, float]] = {}
         self.expires: dict[str, int] = {}
 
     # Lists: index 0 is the left end, like Redis.
@@ -54,6 +55,23 @@ class FakeRedis:
 
     async def get(self, name):
         return self.values.get(name)
+
+    async def zadd(self, name, mapping, nx=False):
+        target = self.zsets.setdefault(name, {})
+        for member, score in mapping.items():
+            if not (nx and member in target):
+                target[member] = score
+
+    async def zrem(self, name, *members):
+        for member in members:
+            self.zsets.get(name, {}).pop(member, None)
+
+    async def zrangebyscore(self, name, low, high, start=0, num=None):
+        ranked = sorted((score, member) for member, score in self.zsets.get(name, {}).items())
+        return [m for score, m in ranked if float(low) <= score <= float(high)][start:start + num]
+
+    async def incrby(self, name, amount):
+        self.values[name] = str(int(self.values.get(name, 0)) + amount)
 
     async def ttl(self, name):
         if not await self.exists(name):
@@ -99,6 +117,7 @@ class FakeRedis:
             self.values.pop(name, None)
             self.sets.pop(name, None)
             self.lists.pop(name, None)
+            self.zsets.pop(name, None)
 
 
 def make_request(app, admin_key=None):
@@ -190,15 +209,40 @@ class ReindexEndpointTests(unittest.IsolatedAsyncioTestCase):
             await self.call(admin_key=None)
         self.assertEqual(raised.exception.status_code, 401)
 
-    async def test_refuses_while_another_crawl_runs(self):
+    async def test_waits_in_line_while_another_crawl_runs(self):
         self.redis.values["crawler:is_running"] = "1"
         self.redis.sets["crawler:visited_urls"] = {"https://fd.nl/a"}
 
-        with self.assertRaises(HTTPException) as raised:
-            await self.call()
+        response, tasks = await self.call()
 
-        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(response["status"], "pending")
+        self.assertEqual(len(tasks.tasks), 0)
         self.assertEqual(self.redis.sets["crawler:visited_urls"], {"https://fd.nl/a"})
+        self.assertEqual(self.redis.lists["crawler:pending_sites"], ["https://www.fd.nl/"])
+
+    async def test_queued_reindex_runs_after_the_current_site(self):
+        self.redis.values["crawler:is_running"] = "1"
+        self.redis.sets["crawler:visited_urls"] = {"https://www.fd.nl/", "https://menen.be/x"}
+        await self.redis.rpush(main.frontier_key_for("fd.nl"), "https://fd.nl/deep")
+        # The nightly crawl cron queued the domain first; the reindex must still count.
+        await main.add_pending_site(self.redis, "https://fd.nl/")
+        await self.call()
+        crawler = main.Crawler(AsyncMock(), self.redis)
+        crawled = []
+
+        async def fake_crawl_site(url, pages):
+            crawled.append((url, pages, set(self.redis.sets["crawler:visited_urls"])))
+            return False
+
+        crawler._crawl_site = fake_crawl_site
+        await crawler.run("https://menen.be/", max_pages=25, lock_acquired=True)
+
+        self.assertEqual(crawled, [
+            ("https://menen.be/", 25, {"https://www.fd.nl/", "https://menen.be/x"}),
+            ("https://fd.nl/", main.MAX_CRAWL_PAGES, {"https://menen.be/x"}),
+        ])
+        self.assertFalse(await self.redis.exists(main.frontier_key_for("fd.nl")))
+        self.assertFalse(self.redis.sets[main.PENDING_REINDEX_KEY])
 
     async def test_starts_crawl_for_the_domain(self):
         self.redis.sets["crawler:visited_urls"] = {"https://fd.nl/a", "https://other.eu/b"}

@@ -9,7 +9,8 @@ Off unless INDEX_FEEDER=1. Limits (env): INDEX_FEEDER_SITES_PER_DAY (20), INDEX_
 INDEX_FEEDER_MIN_FREE_GB (5): no feeding when the disk has less free space than that,
 INDEX_FEEDER_INTERVAL_SECONDS (60, minimum 10): how long the feeder waits before checking for idle time again.
 Between new sites the feeder also continues saved crawl frontiers (see pick_feeder_site in main.py);
-INDEX_FEEDER_RESUME=0 turns that off.
+INDEX_FEEDER_RESUME=0 turns that off. It also re-crawls the oldest indexed pages:
+INDEX_FEEDER_REFRESH_PER_DAY (1000, 0 = off) pages that are over INDEX_FEEDER_REFRESH_AFTER_DAYS (30) old.
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ def settings() -> dict[str, float]:
     return {"sites_per_day": int(number("INDEX_FEEDER_SITES_PER_DAY", 20)),
             "pages": max(1, int(number("INDEX_FEEDER_PAGES", 25))),
             "min_free_gb": number("INDEX_FEEDER_MIN_FREE_GB", 5),
-            "interval_seconds": max(10, int(number("INDEX_FEEDER_INTERVAL_SECONDS", 60)))}
+            "interval_seconds": max(10, int(number("INDEX_FEEDER_INTERVAL_SECONDS", 60))),
+            "refresh_per_day": max(0, int(number("INDEX_FEEDER_REFRESH_PER_DAY", 1000))),
+            "refresh_after_days": max(1, number("INDEX_FEEDER_REFRESH_AFTER_DAYS", 30))}
 
 
 def disk_ok(min_free_gb: float, path: str = "/") -> bool:
