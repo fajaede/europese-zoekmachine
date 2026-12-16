@@ -197,9 +197,7 @@ export default function Home() {
     if (!isFollowUp) setLoading(false);
   }
   
-  async function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (!q.trim()) return;
+  const runSearch = async (term: string) => {
     setHasSearched(true);
     setActiveTab("all"); // Reset naar 'Alle' tab bij nieuwe zoekopdracht
     // Toon direct een laadbericht voor de AI
@@ -208,9 +206,28 @@ export default function Home() {
       if (prev.some(msg => msg.content === "fajaedeAI+ is aan het denken...")) return prev;
       return [{ role: "assistant", content: "fajaedeAI+ is aan het denken..." }];
     });
-    setSearchedQuery(q);
-    await performSearch(q, "all", [], false, true);
+    setSearchedQuery(term);
+    await performSearch(term, "all", [], false, true);
   };
+
+  async function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    if (!q.trim()) return;
+    await runSearch(q);
+  };
+
+  // Zoekterm uit een link (/#q=...), bv. van de zoekpagina op fajaede.nl. Achter een # omdat de browser dat deel
+  // nooit naar een server stuurt; daarna ook uit de adresbalk en de geschiedenis.
+  useEffect(() => {
+    const term = (new URLSearchParams(window.location.hash.slice(1)).get("q") || "").trim().slice(0, 200);
+    if (!term) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    Promise.resolve().then(() => {
+      setQ(term);
+      return runSearch(term);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- alleen bij het openen van de pagina
+  }, []);
 
   const handleFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
