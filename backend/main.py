@@ -55,6 +55,7 @@ from backend.seo_geo_audit import (
 from api.routes.builder import init_builder_storage
 from api.client_ip import client_ip as shared_client_ip
 from api import accounting_report
+from api.ai_model import DEFAULT_MODEL, complete as complete_ai
 from api.routes.builder import router as builder_router
 from backend.benchmark import worker as benchmark_worker
 from backend.benchmark.rules import RobotsTxt
@@ -1950,7 +1951,7 @@ async def summarize(
     return {"ai": summary}
 
 
-SUMMARY_MODEL = os.getenv("SUMMARY_OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+SUMMARY_MODEL = os.getenv("SUMMARY_OPENAI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 SUMMARY_CACHE_TTL = int(os.getenv("SUMMARY_CACHE_TTL_SECONDS", str(6 * 60 * 60)))
 SUMMARY_CACHE_TTL_FOLLOWUP = int(os.getenv("SUMMARY_CACHE_TTL_FOLLOWUP_SECONDS", str(60 * 60)))
 
@@ -2002,15 +2003,10 @@ async def _call_llm(
     try:
         if hasattr(request.app.state, "openai_client"):
             client = request.app.state.openai_client
-            chat_completion = await (
-                client.chat.completions.create(
-                    messages=messages,
-                    model=SUMMARY_MODEL,
-                    temperature=0.3,
-                    max_tokens=180,
-                )
+            # Short factual answers: no thinking, so the visitor does not wait longer.
+            return await complete_ai(
+                client, SUMMARY_MODEL, "gpt-4o-mini", 180, temperature=0.3, effort="none", messages=messages
             )
-            return chat_completion.choices[0].message.content
         raise openai.APIError(
             "OpenAI client niet geconfigureerd.", request=None, body=None
         )

@@ -22,6 +22,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.disposable_domains import is_disposable_email
+from api.ai_model import model_options
 from api.routes import builder
 from api.routes.website_generator import (
     PHOTO_LIBRARY,
@@ -29,7 +30,6 @@ from api.routes.website_generator import (
     FALLBACK_MODEL,
     TRADE_PHOTOS,
     WebsiteGeneratorService,
-    _model_options,
     _photo_category,
 )
 from api.site_template import ACCENTS, FONTS, ICONS, SiteContent, _headline, content_schema, load_template
@@ -700,8 +700,12 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(used, [DEFAULT_MODEL, FALLBACK_MODEL])
 
     def test_newer_models_get_other_options(self):
-        self.assertIn("temperature", _model_options("gpt-4o-2024-08-06", 100))
-        self.assertEqual(_model_options("gpt-6-luna", 100), {"model": "gpt-6-luna", "max_completion_tokens": 200})
+        self.assertIn("temperature", model_options("gpt-4o-2024-08-06", 100, 0.6))
+        self.assertEqual(
+            model_options("gpt-6-luna", 100, 0.6), {"model": "gpt-6-luna", "max_completion_tokens": 200}
+        )
+        self.assertEqual(model_options("gpt-6-luna", 100, effort="none")["reasoning_effort"], "none")
+        self.assertNotIn("reasoning_effort", model_options("gpt-4o-mini", 100, effort="none"))
 
     def test_website_request_design_choice(self):
         base = {"industry": "Bakker", "description": "Een lokale ambachtelijke bakkerij."}

@@ -384,6 +384,19 @@ class DeveloperPlanTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 503)
 
+    def test_generated_metadata_comes_from_the_model(self):
+        async def fake_complete(_client, model, _fallback, _max_tokens, **_request):
+            self.assertEqual(model, developer_api.DEFAULT_MODEL)
+            return '{"title": "Bakker", "meta_description": "Vers brood", "keywords": ["brood"], "score": 80}'
+
+        with patch.object(developer_api, "complete", fake_complete), patch.dict(os.environ, {"OPENAI_API_KEY": "x"}):
+            response = self.client.post(
+                "/api/developers/seo/generate",
+                headers={"X-API-Key": "sk_eu_testkey"},
+                json={"content": "Bakkerij in Antwerpen"},
+            )
+        self.assertEqual((response.json()["title"], response.json()["score"]), ("Bakker", 80))
+
     def test_output_is_plain_text(self):
         self.assertEqual(
             developer_api.clean_text('<script>alert(1)</script>Titel\x00 <b>vet</b>  "x"', 60),

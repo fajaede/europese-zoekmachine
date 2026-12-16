@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Header, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, EmailStr, Field
 import httpx
+from api.ai_model import DEFAULT_MODEL, complete
 from api.disposable_domains import is_disposable_email
 from api.email_utils import send_email
 from api.routes.builder import _client_ip as client_ip, _verify_captcha
@@ -616,9 +617,12 @@ async def generate_seo(request: SEOGenerateRequest, x_api_key: str = Header(...,
     try:
         from openai import AsyncOpenAI  # pylint: disable=import-outside-toplevel
         client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
-            max_tokens=400,
+        answer = await complete(
+            client,
+            DEFAULT_MODEL,
+            "gpt-4o-mini",
+            400,
+            effort="none",
             response_format={"type": "json_object"},
             messages=[
                 {
@@ -635,7 +639,7 @@ async def generate_seo(request: SEOGenerateRequest, x_api_key: str = Header(...,
                 {"role": "user", "content": content},
             ],
         )
-        seo_data = json.loads(response.choices[0].message.content or "{}")
+        seo_data = json.loads(answer or "{}")
         if not isinstance(seo_data, dict):
             raise ValueError("SEO response is not an object")
         keywords_raw = seo_data.get("keywords", [])

@@ -1,13 +1,13 @@
 """Website generation: the AI writes the texts, a fixed template builds the page."""
 
 import json
-import logging
 import os
 import re
 from typing import Any
 
 import openai
 
+from api.ai_model import DEFAULT_MODEL, complete
 from api.site_template import (
     DESIGNS,
     SiteContent,
@@ -17,7 +17,6 @@ from api.site_template import (
     render_site,
 )
 
-logger = logging.getLogger(__name__)
 
 # Verified Unsplash photos (free licence, hotlinking allowed), grouped per sector.
 # Templates pick from these by position, so pages never contain broken or unknown images.
@@ -67,7 +66,6 @@ PHOTO_LIBRARY: dict[str, list[tuple[str, str]]] = {
         ("1499951360447-b19be8fe80f5", "nette werkplek"),
     ],
 }
-DEFAULT_MODEL = "gpt-6-luna"
 # Used when the key has no access to the main model. OpenAI stops this one on 14 January 2027.
 FALLBACK_MODEL = "gpt-4o-2024-08-06"
 
@@ -237,24 +235,9 @@ def _model() -> str:
     return os.getenv("BUILDER_OPENAI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 
 
-def _model_options(model: str, max_tokens: int) -> dict[str, Any]:
-    """GPT-5 and later use another token limit (it includes thinking) and a fixed temperature."""
-    if model.startswith("gpt-4"):
-        return {"model": model, "max_tokens": max_tokens, "temperature": 0.6}
-    return {"model": model, "max_completion_tokens": max_tokens * 2}
-
-
 async def _complete(client: openai.AsyncOpenAI, max_tokens: int, **request: Any) -> str:
-    """The answer of the main model, or of the fallback model when the main one is not available."""
-    model = _model()
-    try:
-        response = await client.chat.completions.create(**_model_options(model, max_tokens), **request)
-    except (openai.PermissionDeniedError, openai.NotFoundError):
-        if model == FALLBACK_MODEL:
-            raise
-        logger.warning("Builder model %s is not available, using %s", model, FALLBACK_MODEL)
-        response = await client.chat.completions.create(**_model_options(FALLBACK_MODEL, max_tokens), **request)
-    text = response.choices[0].message.content
+    """The answer of the builder model; an empty answer is an error."""
+    text = await complete(client, _model(), FALLBACK_MODEL, max_tokens, temperature=0.6, **request)
     if not text:
         raise RuntimeError("The website model returned an empty response.")
     return text
