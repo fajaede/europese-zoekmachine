@@ -1,3 +1,5 @@
+import { applyAccent } from './accent-color';
+
 // Own photos and logo for a generated site. Everything happens in the browser: uploaded files are
 // resized and re-encoded with a canvas (so only plain pixels remain) and never sent to our server.
 
@@ -6,6 +8,8 @@ export type SiteEdits = {
   images: Record<string, string>;
   /** logo as a data URL */
   logo?: string;
+  /** own accent colour, #rrggbb */
+  accent?: string;
 };
 
 export type ImageSlot = {
@@ -18,7 +22,8 @@ const UNSPLASH = /https:\/\/images\.unsplash\.com\/photo-([0-9a-f]+-[0-9a-f]+)[^
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
-export function hasEdits(edits: SiteEdits | undefined): boolean {
+/** True when there are own image files, so a ZIP with an images folder makes sense. */
+export function hasOwnImages(edits: SiteEdits | undefined): boolean {
   return Boolean(edits && (edits.logo || Object.keys(edits.images).length > 0));
 }
 
@@ -60,11 +65,14 @@ export function applyEdits(
   mode: 'inline' | 'files' = 'inline',
 ): { html: string; files: { name: string; dataUrl: string }[] } {
   const files: { name: string; dataUrl: string }[] = [];
-  if (!edits || !hasEdits(edits)) return { html, files };
+  if (!edits) return { html, files };
+  // colours first: the page is still small, without data URLs
+  const page = edits.accent ? applyAccent(html, edits.accent).html : html;
+  if (!hasOwnImages(edits)) return { html: page, files };
 
   const names = new Map<string, string>();
   let counter = 0;
-  let out = html.replace(UNSPLASH, (url: string, id: string) => {
+  let out = page.replace(UNSPLASH, (url: string, id: string) => {
     const replacement = edits.images[id];
     if (!replacement) return url;
     if (mode === 'inline') return replacement;

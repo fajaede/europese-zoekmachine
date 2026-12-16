@@ -1,12 +1,13 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { findImageSlots, hasEdits, processImage, type SiteEdits } from './site-images';
+import { findImageSlots, hasOwnImages, processImage, type SiteEdits } from './site-images';
 
 type Props = {
   html: string;
   edits: SiteEdits;
-  onChange: (edits: SiteEdits) => void;
+  /** gets the current edits: processing a photo takes a moment, other edits may come in between */
+  onChange: (update: (current: SiteEdits) => SiteEdits) => void;
   onDownloadZip: () => void;
   storageWarning: boolean;
 };
@@ -36,10 +37,10 @@ export default function ImagePanel({ html, edits, onChange, onDownloadZip, stora
     try {
       if (target === 'logo') {
         const logo = await processImage(file, LOGO_MAX, true);
-        onChange({ ...edits, logo });
+        onChange((current) => ({ ...current, logo }));
       } else {
         const image = await processImage(file, PHOTO_MAX, false);
-        onChange({ ...edits, images: { ...edits.images, [target]: image } });
+        onChange((current) => ({ ...current, images: { ...current.images, [target]: image } }));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'De afbeelding kon niet worden verwerkt.');
@@ -50,11 +51,13 @@ export default function ImagePanel({ html, edits, onChange, onDownloadZip, stora
 
   function reset(target: string) {
     if (target === 'logo') {
-      onChange({ ...edits, logo: undefined });
+      onChange((current) => ({ ...current, logo: undefined }));
     } else {
-      const images = { ...edits.images };
-      delete images[target];
-      onChange({ ...edits, images });
+      onChange((current) => {
+        const images = { ...current.images };
+        delete images[target];
+        return { ...current, images };
+      });
     }
   }
 
@@ -141,7 +144,7 @@ export default function ImagePanel({ html, edits, onChange, onDownloadZip, stora
           ben je je foto&apos;s kwijt na het vernieuwen van de pagina.
         </p>
       )}
-      {hasEdits(edits) && (
+      {hasOwnImages(edits) && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
             type="button"

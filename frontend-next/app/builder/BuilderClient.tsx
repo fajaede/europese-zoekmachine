@@ -3,7 +3,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import AccentPicker from './AccentPicker';
 import ImagePanel from './ImagePanel';
+import PreviewFrame, { type Device } from './PreviewFrame';
 import { applyEdits, dataUrlBytes, makeZip, type SiteEdits } from './site-images';
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '';
@@ -149,6 +151,11 @@ type BuilderAccount = {
   checkout_message: string;
 };
 
+const DEVICE_OPTIONS: { value: Device; label: string; icon: string }[] = [
+  { value: 'desktop', label: 'Desktop', icon: 'M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM8 20h8M12 16v4' },
+  { value: 'mobile', label: 'Mobiel', icon: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18h2' },
+];
+
 type Design = 'licht' | 'modern';
 
 const DESIGN_OPTIONS: { value: Design; label: string; hint: string; preview: string }[] = [
@@ -195,10 +202,16 @@ export default function BuilderPage() {
   const [savedSites, setSavedSites] = useState<SavedSite[]>([]);
   const [activeSiteId, setActiveSiteId] = useState<string | null>(null);
   const [edits, setEdits] = useState<SiteEdits>(NO_EDITS);
+  const editsRef = useRef<SiteEdits>(NO_EDITS);
   const [storageWarning, setStorageWarning] = useState(false);
-  // the page as shown and downloaded: the generated HTML with the visitor's own photos and logo
+  const [device, setDevice] = useState<Device>('desktop');
+  // the page as shown and downloaded: the generated HTML with the visitor's own colour, photos and logo
   const displayHtml = useMemo(() => (result ? applyEdits(result.html, edits).html : ''), [result, edits]);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    editsRef.current = edits;
+  }, [edits]);
 
   // Restore the sites kept in this browser; the newest opens again after a reload.
   useEffect(() => {
@@ -206,6 +219,7 @@ export default function BuilderPage() {
     // read after the first render: localStorage does not exist during server rendering
     void Promise.resolve().then(() => {
       if (cancelled) return;
+      if (window.innerWidth < 640) setDevice('mobile');
       const sites = readSavedSites();
       setSavedSites(sites);
       if (sites.length > 0) {
@@ -265,7 +279,9 @@ export default function BuilderPage() {
     saveBlob(zip, `${downloadName()}.zip`);
   }
 
-  function changeEdits(next: SiteEdits) {
+  function changeEdits(update: (current: SiteEdits) => SiteEdits) {
+    const next = update(editsRef.current);
+    editsRef.current = next;
     setEdits(next);
     if (!activeSiteId) {
       setStorageWarning(true);
@@ -992,6 +1008,14 @@ export default function BuilderPage() {
                 </ul>
               </div>
             )}
+            {result && (
+              <AccentPicker
+                key={activeSiteId ?? 'unsaved'}
+                html={result.html}
+                accent={edits.accent}
+                onChange={(accent) => changeEdits((current) => ({ ...current, accent }))}
+              />
+            )}
             {/* Browser Preview Window */}
             <div className="w-full bg-slate-900 border border-slate-200/80 rounded-2xl overflow-hidden shadow-lg flex flex-col h-[75vh] min-h-150">
               {/* Browser Header Bar */}
@@ -1006,6 +1030,28 @@ export default function BuilderPage() {
                 <div className="flex-1 bg-white border border-slate-200 rounded-lg py-1 px-3 text-center text-xs text-slate-400 truncate select-none font-mono">
                   {result ? `fajaede.eu/builder/voorbeeld/${siteType}` : 'fajaede.eu/builder/voorbeeld'}
                 </div>
+                {result && viewMode === 'preview' && (
+                  <div role="group" aria-label="Voorbeeld bekijken als" className="flex shrink-0 gap-1 rounded-lg bg-slate-200/70 p-0.5">
+                    {DEVICE_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setDevice(option.value)}
+                        aria-pressed={device === option.value}
+                        aria-label={option.label}
+                        title={option.label}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          device === option.value ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d={option.icon} />
+                        </svg>
+                        <span className="hidden sm:inline">{option.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Browser Canvas Body */}
@@ -1030,12 +1076,7 @@ export default function BuilderPage() {
                   <>
                     {/* Active Preview */}
                     {viewMode === 'preview' && (
-                      <iframe
-                        title="Website preview"
-                        srcDoc={displayHtml}
-                        sandbox=""
-                        className="w-full h-full border-none bg-white"
-                      />
+                      <PreviewFrame html={displayHtml} device={device} />
                     )}
                     {/* Active Code View */}
                     {viewMode === 'html' && (
