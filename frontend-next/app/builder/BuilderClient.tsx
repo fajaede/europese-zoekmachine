@@ -109,6 +109,16 @@ function writeSavedSites(sites: SavedSite[]): SavedSite[] {
   return [];
 }
 
+const ZIP_README = [
+  'index.html',
+  "  Je website in een bestand, met je foto's erin. Dubbelklik om hem te bekijken.",
+  '',
+  'voor-hosting',
+  '  Voor je webhosting: upload alles in deze map samen (index.html en de map images).',
+  "  De foto's zijn al gekoppeld; je hoeft niets aan te passen.",
+  '',
+].join('\r\n');
+
 function fileSlug(text: string): string {
   const slug = text
     .normalize('NFKD')
@@ -275,9 +285,14 @@ export default function BuilderPage() {
   function downloadZip() {
     if (!result) return;
     const { html, files } = applyEdits(result.html, edits, 'files');
+    const encoder = new TextEncoder();
+    // The first index.html holds its own photos: it also works when it is opened inside the ZIP or
+    // moved without its folder. The hosting folder has loose, smaller files for a fast website.
     const zip = makeZip([
-      { name: 'index.html', data: new TextEncoder().encode(html) },
-      ...files.map((file) => ({ name: file.name, data: dataUrlBytes(file.dataUrl) })),
+      { name: 'index.html', data: encoder.encode(displayHtml) },
+      { name: 'LEESMIJ.txt', data: encoder.encode(ZIP_README) },
+      { name: 'voor-hosting/index.html', data: encoder.encode(html) },
+      ...files.map((file) => ({ name: `voor-hosting/${file.name}`, data: dataUrlBytes(file.dataUrl) })),
     ]);
     saveBlob(zip, `${downloadName()}.zip`);
   }

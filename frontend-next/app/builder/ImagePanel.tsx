@@ -151,10 +151,11 @@ export default function ImagePanel({ html, edits, onChange, onDownloadZip, stora
             onClick={onDownloadZip}
             className="rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
           >
-            Download ZIP (index.html + images)
+            Download ZIP
           </button>
           <span className="text-xs text-slate-500">
-            Handig om te uploaden naar je hosting. &quot;Download .html&quot; zet de foto&apos;s in één bestand.
+            Je foto&apos;s zijn al gekoppeld: open index.html en het werkt. Voor je webhosting upload je de inhoud van de map
+            voor-hosting.
           </span>
         </div>
       )}
