@@ -1,0 +1,38 @@
+{
+  "naam": "Juridisch",
+  "schema_type": "LegalService",
+  "accent": "blauw",
+  "font": "serif",
+  "radius": 8,
+  "hero": "split",
+  "hero_photo": 0,
+  "about_photo": 3,
+  "offer_photo": 1,
+  "gallery_photos": [],
+  "sections": [
+    "usps",
+    "offer",
+    "steps",
+    "prices",
+    "about",
+    "extra",
+    "faq",
+    "contact",
+    "cta"
+  ],
+  "nav": {
+    "offer": "Rechtsgebieden",
+    "steps": "Werkwijze",
+    "prices": "Tarieven",
+    "about": "Over ons",
+    "faq": "Vragen",
+    "contact": "Contact"
+  },
+  "prices": "alleen als genoemd",
+  "form": "contact",
+  "instructie": "Een juridisch kantoor. aanbod bevat de rechtsgebieden. Beloof nooit een uitkomst en geef geen juridisch advies. Toon: rustig, helder, zonder vakjargon.",
+  "knoppen": [
+    "Plan een gesprek",
+    "Bekijk de rechtsgebieden"
+  ]
+}

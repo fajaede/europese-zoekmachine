@@ -1,0 +1,38 @@
+{
+  "naam": "Winkel en webshop",
+  "schema_type": "Store",
+  "accent": "roze",
+  "font": "sans",
+  "radius": 14,
+  "hero": "cover",
+  "hero_photo": 0,
+  "about_photo": 3,
+  "offer_photo": 1,
+  "gallery_photos": [],
+  "sections": [
+    "usps",
+    "offer",
+    "prices",
+    "steps",
+    "about",
+    "extra",
+    "faq",
+    "contact",
+    "cta"
+  ],
+  "nav": {
+    "offer": "Assortiment",
+    "steps": "Bestellen",
+    "prices": "Prijzen",
+    "about": "Over ons",
+    "faq": "Vragen",
+    "contact": "Contact"
+  },
+  "prices": "alleen als genoemd",
+  "form": "contact",
+  "instructie": "Een winkel. aanbod bevat de productgroepen van het assortiment, stappen legt uit hoe kopen, ophalen of bestellen gaat. vragen gaan over het assortiment, de merken en hoe bestellen of ophalen werkt.",
+  "knoppen": [
+    "Neem contact op",
+    "Bekijk het assortiment"
+  ]
+}

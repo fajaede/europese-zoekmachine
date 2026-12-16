@@ -1,0 +1,39 @@
+{
+  "naam": "Zakelijke en lokale diensten",
+  "schema_type": "LocalBusiness",
+  "accent": "blauw",
+  "font": "sans",
+  "radius": 20,
+  "hero": "split",
+  "hero_photo": 2,
+  "about_photo": 4,
+  "offer_photo": 3,
+  "gallery_photos": [],
+  "sections": [
+    "usps",
+    "offer",
+    "steps",
+    "prices",
+    "gallery",
+    "about",
+    "extra",
+    "faq",
+    "contact",
+    "cta"
+  ],
+  "nav": {
+    "offer": "Diensten",
+    "steps": "Werkwijze",
+    "prices": "Tarieven",
+    "about": "Over ons",
+    "faq": "Vragen",
+    "contact": "Contact"
+  },
+  "prices": "alleen als genoemd",
+  "form": "offerte",
+  "instructie": "Een dienstverlener of vakbedrijf. aanbod bevat de concrete diensten, stappen legt uit hoe een opdracht verloopt van eerste contact tot oplevering.",
+  "knoppen": [
+    "Vraag een offerte aan",
+    "Bekijk de diensten"
+  ]
+}

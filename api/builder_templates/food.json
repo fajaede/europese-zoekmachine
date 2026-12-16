@@ -1,0 +1,42 @@
+{
+  "naam": "Horeca",
+  "schema_type": "Restaurant",
+  "accent": "oranje",
+  "font": "serif",
+  "radius": 18,
+  "hero": "cover",
+  "hero_photo": 0,
+  "about_photo": 9,
+  "offer_photo": 4,
+  "gallery_photos": [
+    1,
+    6,
+    3
+  ],
+  "sections": [
+    "usps",
+    "prices",
+    "offer",
+    "gallery",
+    "about",
+    "extra",
+    "faq",
+    "contact",
+    "cta"
+  ],
+  "nav": {
+    "offer": "Specialiteiten",
+    "prices": "Menu",
+    "gallery": "Sfeer",
+    "about": "Over ons",
+    "faq": "Vragen",
+    "contact": "Reserveren"
+  },
+  "prices": "altijd",
+  "form": "reserveren",
+  "instructie": "Een gastvrije horecazaak. prijzen is de menukaart: 4 categorieën met elk 3 of 4 gerechten, elk met prijs, een smakelijke beschrijving van één zin, labels (V of VG) waar van toepassing en allergenen (bijv. 'Bevat: gluten, lactose'). aanbod beschrijft wat de zaak bijzonder maakt (bijv. keuken, terras, groepen).",
+  "knoppen": [
+    "Reserveer een tafel",
+    "Bekijk het menu"
+  ]
+}

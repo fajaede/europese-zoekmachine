@@ -1,0 +1,38 @@
+{
+  "naam": "Zorg",
+  "schema_type": "MedicalBusiness",
+  "accent": "petrol",
+  "font": "sans",
+  "radius": 22,
+  "hero": "split",
+  "hero_photo": 0,
+  "about_photo": 3,
+  "offer_photo": 1,
+  "gallery_photos": [],
+  "sections": [
+    "usps",
+    "offer",
+    "steps",
+    "prices",
+    "about",
+    "extra",
+    "faq",
+    "contact",
+    "cta"
+  ],
+  "nav": {
+    "offer": "Behandelingen",
+    "steps": "Uw bezoek",
+    "prices": "Tarieven",
+    "about": "De praktijk",
+    "faq": "Vragen",
+    "contact": "Afspraak"
+  },
+  "prices": "alleen als genoemd",
+  "form": "contact",
+  "instructie": "Een zorgpraktijk. aanbod bevat de zorg of behandelingen, stappen beschrijven het eerste bezoek. Beloof nooit genezing of resultaat en geef geen medisch advies. Zet bij vragen wat te doen bij spoed: bel 112 bij levensgevaar.",
+  "knoppen": [
+    "Maak een afspraak",
+    "Bekijk de behandelingen"
+  ]
+}

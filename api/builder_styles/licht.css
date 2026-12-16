@@ -1,0 +1,37 @@
+
+/* ==========================================================================
+   Fajaede Builder – stijl "Licht en rustig"
+   Komt na modern.css: dezelfde bouwblokken met lichte kleuren. --accent-2 is
+   hier een donkere tint van het accent (leesbaar op wit).
+   ========================================================================== */
+:root{
+  --bg:#ffffff; --bg-2:color-mix(in srgb,var(--accent) 5%,#f8fafc); --text:#16202e; --muted:#4b5768; --faint:#5f6b7c;
+  --line:#e3e8ef; --glass:#ffffff; --glass-2:#ffffff; --mono:var(--font);
+  --shadow:0 1px 2px rgba(16,24,40,.05),0 12px 32px -16px rgba(16,24,40,.18);
+}
+body::before,body::after{content:none}
+.topbar{background:var(--accent-2);color:#fff;border:0}.topbar a:hover{color:#fff;text-decoration:underline}
+.nav{background:color-mix(in srgb,var(--bg) 92%,transparent)}
+.nav ul a:hover{background:var(--bg-2)}
+.logo-mark{box-shadow:none;background:var(--accent)}
+.btn-primary,.btn-primary:hover{box-shadow:0 8px 20px -10px var(--accent)}
+.btn-primary:hover{background:var(--accent-2)}
+.btn-ghost{border-color:#cbd5e1}.btn-ghost:hover{background:var(--bg-2);border-color:var(--accent)}
+h1,h2{letter-spacing:-.025em;line-height:1.12}
+h1{font-size:clamp(2.4rem,5.4vw,4.1rem);font-weight:800}h2{font-size:clamp(1.8rem,3.6vw,2.7rem)}
+.eyebrow{border:0;padding:0;background:none;color:var(--accent-2);letter-spacing:.06em}
+.eyebrow::before{width:26px;height:2px;border-radius:2px;background:var(--accent);box-shadow:none}
+.grad{background:none;color:var(--accent)}
+.section{padding-block:clamp(3.5rem,8vw,6.5rem)}
+.section.alt{background:var(--bg-2)}
+.hero:not(.cover){background:linear-gradient(180deg,var(--bg-2),var(--bg))}
+.frame{padding:0;border:0;background:none;box-shadow:0 30px 60px -30px rgba(16,24,40,.4)}.frame::before{content:none}
+.frame img{border-radius:var(--radius)}
+.card,.steps li,.menu-cat,.shot,.faq details{box-shadow:var(--shadow)}
+.card:hover{border-color:color-mix(in srgb,var(--accent) 45%,#fff);box-shadow:var(--shadow)}
+.icon{background:color-mix(in srgb,var(--accent) 10%,#fff);border:0}.icon svg{stroke:var(--accent)}
+.split img{border:0}
+input,select,textarea{background:#fff;border-color:#8a96a6}
+.cta{background:var(--accent-2);color:#fff;border:0}.cta .lead{color:#fff}
+.cta .btn-primary{background:#fff;color:var(--accent-2);box-shadow:none}
+footer{background:var(--bg-2)}

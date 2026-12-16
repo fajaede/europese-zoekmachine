@@ -1,0 +1,44 @@
+{
+  "naam": "Creatief en portfolio",
+  "schema_type": "ProfessionalService",
+  "accent": "paars",
+  "font": "sans",
+  "radius": 22,
+  "hero": "split",
+  "hero_photo": 0,
+  "about_photo": 1,
+  "offer_photo": 2,
+  "gallery_photos": [
+    2,
+    3,
+    0
+  ],
+  "sections": [
+    "usps",
+    "offer",
+    "gallery",
+    "steps",
+    "prices",
+    "about",
+    "extra",
+    "faq",
+    "contact",
+    "cta"
+  ],
+  "nav": {
+    "offer": "Diensten",
+    "gallery": "Werk",
+    "steps": "Werkwijze",
+    "prices": "Pakketten",
+    "about": "Over ons",
+    "faq": "Vragen",
+    "contact": "Contact"
+  },
+  "prices": "alleen als genoemd",
+  "form": "offerte",
+  "instructie": "Een creatieve maker of studio. aanbod bevat de diensten. Verzin geen klanten of projecten: de galerij-onderschriften beschrijven alleen wat op de foto staat.",
+  "knoppen": [
+    "Vraag een offerte aan",
+    "Bekijk de diensten"
+  ]
+}

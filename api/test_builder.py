@@ -7,6 +7,7 @@
 import asyncio
 import json
 import os
+import re
 import tempfile
 import time
 import unittest
@@ -15,21 +16,47 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
+import openai
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.disposable_domains import is_disposable_email
 from api.routes import builder
 from api.routes.website_generator import (
-    ALLOWED_PHOTO_IDS,
-    MODERN_ACCENTS,
-    MODERN_PROMPT,
-    SYSTEM_PROMPT,
+    PHOTO_LIBRARY,
+    DEFAULT_MODEL,
+    FALLBACK_MODEL,
+    TRADE_PHOTOS,
     WebsiteGeneratorService,
+    _model_options,
     _photo_category,
-    _restrict_images,
-    _strip_active_content,
 )
+from api.site_template import ACCENTS, FONTS, ICONS, SiteContent, _headline, content_schema, load_template
+
+
+def sample_content(**changes):
+    """Complete texts for one site, as the model returns them."""
+    def card(title):
+        return {"titel": title, "tekst": f"Tekst over {title}.", "icoon": "ster"}
+
+    content = {
+        "bedrijfsnaam": "Huize Jansen", "plaats": "Utrecht", "accent": "branche",
+        "google_titel": "Bakker in Utrecht", "google_omschrijving": "Vers brood in Utrecht.",
+        "hero_bovenkop": "Bakker in Utrecht", "hero_kop": "Elke dag vers brood",
+        "hero_tekst": "Wij bakken zelf.", "voordelen": [card("Vers"), card("Lokaal"), card("Snel")],
+        "aanbod_kop": "Brood en gebak", "aanbod_tekst": "", "aanbod": [card("Brood"), card("Taart"), card("Koek")],
+        "stappen_kop": "Zo bestelt u", "stappen": [{"titel": f"S{n}", "tekst": "x"} for n in range(4)],
+        "prijzen_kop": "De kaart", "prijzen_tekst": "", "prijzen": [{"naam": "Lunch", "items": [
+            {"naam": "Soep", "prijs": "€ 6,50", "tekst": "Van de dag", "labels": ["v"], "allergenen": "Bevat: selderij"}]}],
+        "galerij_kop": "Sfeer", "galerij_onderschriften": ["Een", "Twee", "Drie"],
+        "over_kop": "Bakkers met liefde", "over_alineas": ["Alinea."], "over_punten": ["Punt"], "extra": [],
+        "vragen": [{"vraag": "Bakt u zelf?", "antwoord": "Ja."}],
+        "contact_kop": "Kom langs", "contact_tekst": "", "slot_kop": "Tot snel", "slot_tekst": "Proef het.",
+        "adres": "", "postcode": "", "telefoon": "", "email": "", "openingstijden": [],
+        "doelgroep": "Buurtbewoners", "zoekwoorden": ["bakker"], "kernboodschap": "Vers brood",
+    }
+    return {**content, **changes}
 
 
 class BuilderTests(unittest.TestCase):
@@ -416,15 +443,6 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(credits, 3)
 
-    def test_generated_html_is_stripped_of_active_content(self):
-        cleaned = _strip_active_content(
-            '<html><body onload="x()"><script>a</script>'
-            '<a href="javascript:alert(1)">x</a><img src=x onerror=alert(1)>'
-            '<iframe src="https://evil.test"></iframe></body></html>'
-        )
-        for needle in ("<script", "onload", "onerror", "javascript:", "<iframe"):
-            self.assertNotIn(needle, cleaned.lower())
-
     def test_checkout_fails_closed_when_mollie_is_not_configured(self):
         app = FastAPI()
         app.include_router(builder.router, prefix="/api/builder")
@@ -536,102 +554,154 @@ class BuilderTests(unittest.TestCase):
         connection.close()
         self.assertEqual(credit_balance, 10)
 
-    def test_website_generation_returns_static_html_without_scripts(self):
-        class FakeCompletions:
-            async def create(self, **kwargs):
-                self_test.assertEqual(kwargs["model"], "gpt-4o-2024-08-06")
-                self_test.assertLessEqual(kwargs["max_tokens"], 16000)
-                self_test.assertIn("images.unsplash.com", kwargs["messages"][1]["content"])
-                return SimpleNamespace(
-                    choices=[
-                        SimpleNamespace(
-                            message=SimpleNamespace(
-                                content=json.dumps(
-                                    {
-                                        "html": (
-                                            "<html><body><script>alert(1)</script>"
-                                            "<h1>Hallo</h1></body></html>"
-                                        ),
-                                        "site_brief": {
-                                            "target_audience": "Lokale klanten",
-                                            "keywords": ["bakker"],
-                                            "core_value": "Vers brood",
-                                        },
-                                    }
-                                )
-                            )
-                        )
-                    ]
-                )
-
-        self_test = self
-        fake_client = SimpleNamespace(
-            chat=SimpleNamespace(completions=FakeCompletions())
-        )
-        result = asyncio.run(
-            WebsiteGeneratorService().generate_website(
-                {
-                    "site_type": "general_business",
-                    "industry": "Bakker",
-                    "style": "Modern",
-                    "description": "Een lokale ambachtelijke bakkerij.",
-                },
-                fake_client,
-            )
-        )
-        self.assertIn("<h1>Hallo</h1>", result["html"])
-        self.assertNotIn("<script", result["html"])
-        self.assertEqual(result["site_brief"]["keywords"], ["bakker"])
-
-    def _generate_with(self, payload, html):
+    def _generate(self, payload, **changes):
         seen = {}
 
         class FakeCompletions:
             async def create(self, **kwargs):
-                seen["system"] = kwargs["messages"][0]["content"]
-                content = json.dumps({"html": html, "site_brief": {"keywords": []}})
-                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+                seen.update(kwargs)
+                message = SimpleNamespace(content=json.dumps(sample_content(**changes)))
+                return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
         client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
-        result = asyncio.run(WebsiteGeneratorService().generate_website(payload, client))
-        return result["html"], seen["system"]
+        base = {"site_type": "general_business", "industry": "Ambacht", "design": "licht", "style": "",
+                "description": "Wij zijn Huize Jansen uit Utrecht."}
+        return asyncio.run(WebsiteGeneratorService().generate_website({**base, **payload}, client)), seen
 
-    def test_modern_design_uses_fixed_stylesheet_and_sector_accent(self):
-        model_html = (
-            '<!DOCTYPE html><html lang="nl"><head><title>x</title><style>body{color:red}</style></head>'
-            '<body><section class="hero" style="background:red"><h1>Hallo</h1></section></body></html>'
-        )
-        html, system = self._generate_with(
-            {"site_type": "restaurant", "industry": "Horeca", "design": "modern", "style": "",
-             "description": "Een gezellig eetcafe in Utrecht."},
-            model_html,
-        )
-        self.assertEqual(system, MODERN_PROMPT)
-        self.assertNotIn("color:red", html)                       # model CSS removed
-        self.assertNotIn('style="background:red"', html)          # style attributes removed
-        self.assertIn("Modern donker", html)                      # fixed stylesheet injected
-        self.assertIn(f"--accent:{MODERN_ACCENTS['food'][0]}", html)
-        self.assertLess(html.index("Modern donker"), html.index("</head>"))
-        self.assertIn('<section class="hero"><h1>Hallo</h1>', html)
+    def test_model_returns_texts_and_template_builds_the_page(self):
+        result, request = self._generate({})
+        self.assertEqual(request["response_format"]["type"], "json_schema")
+        self.assertEqual(request["model"], DEFAULT_MODEL)
+        self.assertLessEqual(request["max_completion_tokens"], 16000)
+        html = result["html"]
+        self.assertTrue(html.startswith("<!DOCTYPE html>"))
+        self.assertIn('<h1>Elke dag vers <span class="grad">brood</span></h1>', html)
+        self.assertEqual(html.count("<h1"), 1)
+        self.assertIn("--light:1", html)
+        self.assertEqual(result["site_brief"]["keywords"], ["bakker"])
+        # every menu link has a target
+        ids = set(re.findall(r'\bid="([^"]+)"', html))
+        self.assertEqual({link for link in re.findall(r'href="#([^"]+)"', html)} - ids, set())
 
-    def test_light_design_is_unchanged_and_default(self):
-        html, system = self._generate_with(
-            {"site_type": "general_business", "industry": "Bakker", "style": "warm",
-             "description": "Een lokale ambachtelijke bakkerij."},
-            "<html><head><style>body{color:#123}</style></head><body><h1>Hoi</h1></body></html>",
-        )
-        self.assertEqual(system, SYSTEM_PROMPT)
-        self.assertIn("color:#123", html)
-        self.assertNotIn("Modern donker", html)
+    def test_texts_can_not_become_html(self):
+        attack = '</title></style><script>alert(1)</script><img src=x onerror="alert(1)">'
+        changes = {key: attack for key, value in sample_content().items() if isinstance(value, str) and key != "accent"}
+        changes["vragen"] = [{"vraag": attack, "antwoord": attack}]
+        for design in ("licht", "modern"):
+            result, _ = self._generate({"design": design, "description": f"Een bakker. {attack}"}, **changes)
+            html = result["html"]
+            self.assertEqual(re.findall(r"<script\b[^>]*>", html), ['<script type="application/ld+json">'])
+            self.assertNotIn("<img src=x", html)
+            self.assertEqual(html.count("</style>"), 1)
+            data = json.loads(re.search(r"ld\+json\">(.*?)</script>", html, re.S).group(1))
+            self.assertEqual(data["name"], attack)
 
-    def test_modern_style_added_when_model_forgets_head(self):
-        html, _ = self._generate_with(
-            {"site_type": "portfolio", "industry": "Design", "design": "modern",
-             "description": "Een ontwerpstudio in Groningen."},
-            "<html lang=\"nl\"><body><h1>Studio</h1></body></html>",
+    def test_invented_contact_details_and_policies_are_removed(self):
+        invented = {
+            "telefoon": "030 123 45 67", "email": "info@verzonnen.example", "adres": "Dorpsstraat 1", "postcode": "3511 AA",
+            "openingstijden": [{"dag": "Maandag", "tijd": "9:00 - 17:00"}],
+            "vragen": [
+                {"vraag": "Kan ik ruilen?", "antwoord": "Binnen 14 dagen."},
+                {"vraag": "Wanneer bent u er?", "antwoord": "Dagelijks geopend."},
+                {"vraag": "Bakt u zelf?", "antwoord": "Ja."},
+                {"vraag": "Ook voor een bruiloft?", "antwoord": "Een ideale taart."},
+            ],
+        }
+        html = self._generate({}, **invented)[0]["html"]
+        for text in ("030 123", "verzonnen", "Dorpsstraat", "3511", "9:00", "14 dagen", "Dagelijks"):
+            self.assertNotIn(text, html)
+        for field in ("[telefoonnummer]", "[e-mailadres]", "[straat en huisnummer]", "[postcode]"):
+            self.assertIn(field, html)
+        self.assertIn("Bakt u zelf?", html)
+        self.assertIn("Ook voor een bruiloft?", html)
+
+    def test_given_contact_details_are_used(self):
+        result, _ = self._generate(
+            {"description": "Huize Jansen, Dorpsstraat 12, 3511 AB Utrecht. Bel +31 (0)30 123 45 67 of mail "
+                            "brood@jansen.example. Open ma-za 8.00-17.00. Ruilen kan niet."},
+            adres="Dorpsstraat 12", postcode="3511 AB", openingstijden=[{"dag": "Ma t/m za", "tijd": "8.00 - 17.00"}],
         )
-        self.assertIn("<head><style>", html)
-        self.assertIn(f"--accent:{MODERN_ACCENTS['creative'][0]}", html)
+        html = result["html"]
+        self.assertIn('href="tel:+31301234567"', html)
+        self.assertIn('href="mailto:brood@jansen.example"', html)
+        self.assertIn("Dorpsstraat 12, 3511 AB Utrecht", html)
+        self.assertIn("8.00 - 17.00", html)
+        self.assertNotIn("[", html[html.index("<body>"):])
+        self.assertEqual(len(result["validation_report"]["warnings"]), 2)
+
+    def test_prices_only_when_given_except_for_food(self):
+        self.assertNotIn('id="prijzen"', self._generate({})[0]["html"])
+        html = self._generate({"description": "Knippen kost € 25 in onze zaak in Utrecht."})[0]["html"]
+        self.assertIn('id="prijzen"', html)
+        self.assertNotIn("Voorbeeldprijzen", html)
+        html = self._generate({"site_type": "restaurant"})[0]["html"]
+        self.assertIn("Voorbeeldprijzen", html)
+        self.assertIn('<span class="label">V</span>', html)
+
+    def test_photos_follow_the_trade(self):
+        cases = {
+            ("general_business", "Fietsenmaker", "Reparatie."): "1485965120184",
+            ("general_business", "Automatisering", "Software voor bedrijven."): "1522071820081",
+            ("webshop", "Winkel", "Dameskleding in Breda."): "1441984904996",
+            ("portfolio", "Fotograaf", "Bruiloften in Maastricht."): "1516035069371",
+            ("restaurant", "Fietscafe", "Koffie voor fietsers."): "1517248135467",
+        }
+        for (site_type, industry, description), photo in cases.items():
+            html = self._generate({"site_type": site_type, "industry": industry, "description": description})[0]["html"]
+            self.assertIn(f"photo-{photo}", html[html.index('<section class="hero'):html.index("</section>")], industry)
+        for _, photos in TRADE_PHOTOS:
+            self.assertEqual(len(photos), 3)
+
+    def test_moderne_is_not_fashion(self):
+        payload = {"site_type": "general_business", "industry": "Coaching", "description": "Moderne en betaalbare hulp."}
+        self.assertEqual(_photo_category(payload), "business")
+
+    def test_incomplete_texts_are_refused(self):
+        for changes in ({"aanbod": []}, {"hero_kop": " "}, {"accent": "neon"}):
+            with self.assertRaises((RuntimeError, ValueError)):
+                self._generate({}, **changes)
+
+    def test_every_sector_renders_in_both_designs(self):
+        sites = {"restaurant": "food", "law_firm": "legal", "medical": "medical", "webshop": "shop",
+                 "portfolio": "creative", "general_business": "business"}
+        self.assertEqual(set(sites.values()), set(PHOTO_LIBRARY))
+        for site_type, category in sites.items():
+            template = load_template(category)
+            self.assertIn(template["accent"], ACCENTS)
+            self.assertIn(template["font"], FONTS)
+            for design in ("licht", "modern"):
+                html = self._generate({"site_type": site_type, "industry": "Zaak", "design": design})[0]["html"]
+                self.assertIn(template["schema_type"], html)
+                self.assertIn(f'--accent:{ACCENTS[template["accent"]][0]}', html)
+                self.assertEqual("--light:1" in html, design == "licht")
+
+    def test_schema_icons_and_headline(self):
+        schema = content_schema()["json_schema"]["schema"]
+        self.assertEqual(set(schema["required"]), set(SiteContent.model_fields))
+        self.assertEqual(set(schema["$defs"]["Card"]["properties"]["icoon"]["enum"]), set(ICONS))
+        self.assertEqual(_headline("Welkom"), "Welkom")
+        self.assertEqual(_headline("Duurzame mode voor jou"), 'Duurzame mode <span class="grad">voor jou</span>')
+
+    def test_fallback_model_when_the_key_has_no_access(self):
+        used = []
+
+        class FakeCompletions:
+            async def create(self, **kwargs):
+                used.append(kwargs["model"])
+                if kwargs["model"] == DEFAULT_MODEL:
+                    response = httpx.Response(403, request=httpx.Request("POST", "https://api.openai.com"))
+                    raise openai.PermissionDeniedError("no access", response=response, body=None)
+                message = SimpleNamespace(content=json.dumps({"teksten": {"1": "Nieuw"}}))
+                return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+        texts = asyncio.run(WebsiteGeneratorService().rewrite_texts(["Oud"], "anders", "Bakker", client))
+        self.assertEqual(texts, ["Nieuw"])
+        self.assertEqual(used, [DEFAULT_MODEL, FALLBACK_MODEL])
+
+    def test_newer_models_get_other_options(self):
+        self.assertIn("temperature", _model_options("gpt-4o-2024-08-06", 100))
+        self.assertEqual(_model_options("gpt-6-luna", 100), {"model": "gpt-6-luna", "max_completion_tokens": 200})
 
     def test_website_request_design_choice(self):
         base = {"industry": "Bakker", "description": "Een lokale ambachtelijke bakkerij."}
@@ -640,36 +710,6 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(builder.WebsiteRequest(**base, design="modern").design, "modern")
         with self.assertRaises(ValueError):
             builder.WebsiteRequest(**base, design="neon")
-
-    def test_modern_prompt_keeps_content_rules_and_drops_css_rules(self):
-        self.assertIn("Schrijf GEEN CSS", MODERN_PROMPT)
-        self.assertIn("VEILIGHEID", MODERN_PROMPT)
-        self.assertIn("site_brief", MODERN_PROMPT)
-        self.assertNotIn("300 regels CSS", MODERN_PROMPT)
-
-    def test_json_ld_is_kept_and_unknown_images_are_replaced(self):
-        html = (
-            '<html><head><title>x</title>'
-            '<script type="application/ld+json">'
-            '{"@type": "Restaurant", "name": "A</b> & B"}</script>'
-            '<script>alert(1)</script></head><body>'
-            '<img src="https://images.unsplash.com/photo-123-abc?w=10">'
-            '<img src="https://evil.test/tracker.gif">'
-            '<img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=10">'
-            '</body></html>'
-        )
-        cleaned = _strip_active_content(html)
-        self.assertIn('<script type="application/ld+json">', cleaned)
-        self.assertIn('"@type": "Restaurant"', cleaned)
-        self.assertNotIn("alert(1)", cleaned)
-        self.assertEqual(cleaned.count("</script>"), 1)
-        self.assertIn(r"A<\/b> & B", cleaned)
-
-        restricted = _restrict_images(cleaned, "food")
-        self.assertNotIn("evil.test", restricted)
-        self.assertNotIn("photo-123-abc", restricted)
-        self.assertIn("1517248135467-4c7edcad34c4", restricted)
-        self.assertIn("1517248135467-4c7edcad34c4", ALLOWED_PHOTO_IDS)
 
     def test_photo_category_follows_site_type_and_keywords(self):
         self.assertEqual(_photo_category({"site_type": "restaurant"}), "food")

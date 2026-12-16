@@ -1,6 +1,6 @@
 // A visitor's own accent colour for a generated site, applied in the browser (no new generation).
-// "Modern donker" has two fixed variables. For "Licht en rustig" the model writes its own CSS, so
-// the accent is detected and every shade of it is moved to the new hue. Luminance, and with it the
+// Pages from our templates have two fixed variables. In older light pages the model wrote the CSS, so
+// there the accent is detected and every shade of it is moved to the new hue. Luminance, and with it the
 // contrast of text, is kept within safe limits: a colour that is too light becomes a bit darker.
 
 type Rgb = [number, number, number];
@@ -12,7 +12,7 @@ const WHITE_TEXT_MAX = 0.183;
 const ON_DARK_MIN = 0.11;
 const HUE_WINDOW = 28;
 
-const MODERN_ROOT = /:root\{--accent:(#[0-9a-f]{6});--accent-2:(#[0-9a-f]{6})\}/i;
+const TEMPLATE_ROOT = /:root\{--accent:(#[0-9a-f]{6});--accent-2:(#[0-9a-f]{6})(;--light:1)?\}/i;
 const STYLE_BLOCK = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi;
 const COLOR = /url\([^)]*\)|#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|(?:rgb|hsl)a?\([^()]*\)/gi;
 
@@ -165,16 +165,18 @@ type Plan = {
 };
 
 function planFor(html: string): Plan | null {
-  const modern = MODERN_ROOT.exec(html);
-  if (modern) {
+  const template = TEMPLATE_ROOT.exec(html);
+  if (template) {
+    const light = template[3] ?? '';
     return {
-      original: modern[1].toLowerCase(),
+      original: template[1].toLowerCase(),
       apply: (picked) => {
-        const accent = clampLuminance(picked, ON_DARK_MIN, WHITE_TEXT_MAX);
+        const accent = clampLuminance(picked, light ? 0 : ON_DARK_MIN, WHITE_TEXT_MAX);
         const [hue, saturation] = rgbToHsl(accent);
-        const accent2 = withLuminance(hue, saturation, 0.5);
-        const root = `:root{--accent:${toHex(accent)};--accent-2:${toHex(accent2)}}`;
-        return { accent: toHex(accent), html: html.replace(MODERN_ROOT, root) };
+        // dark page: a bright second colour; light page: a dark shade that is readable on white
+        const accent2 = withLuminance(hue, saturation, light ? Math.min(0.05, luminance(accent) * 0.45) : 0.5);
+        const root = `:root{--accent:${toHex(accent)};--accent-2:${toHex(accent2)}${light}}`;
+        return { accent: toHex(accent), html: html.replace(TEMPLATE_ROOT, root) };
       },
     };
   }
