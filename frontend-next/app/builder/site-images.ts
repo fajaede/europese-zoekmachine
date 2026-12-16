@@ -1,4 +1,5 @@
 import { applyAccent } from './accent-color';
+import { applyTexts } from './site-texts';
 
 // Own photos and logo for a generated site. Everything happens in the browser: uploaded files are
 // resized and re-encoded with a canvas (so only plain pixels remain) and never sent to our server.
@@ -10,6 +11,10 @@ export type SiteEdits = {
   logo?: string;
   /** own accent colour, #rrggbb */
   accent?: string;
+  /** text number -> own text, see site-texts.ts */
+  texts?: Record<string, string>;
+  /** fill-in field, e.g. "[telefoonnummer]" -> value */
+  fields?: Record<string, string>;
 };
 
 export type ImageSlot = {
@@ -66,8 +71,9 @@ export function applyEdits(
 ): { html: string; files: { name: string; dataUrl: string }[] } {
   const files: { name: string; dataUrl: string }[] = [];
   if (!edits) return { html, files };
-  // colours first: the page is still small, without data URLs
-  const page = edits.accent ? applyAccent(html, edits.accent).html : html;
+  // colours and texts first: the page is still small, without data URLs
+  const colored = edits.accent ? applyAccent(html, edits.accent).html : html;
+  const page = applyTexts(colored, edits.texts, edits.fields);
   if (!hasOwnImages(edits)) return { html: page, files };
 
   const names = new Map<string, string>();

@@ -49,7 +49,7 @@ export default function AlgemeneVoorwaarden() {
       </Link>
       <h1 style={{ fontSize: 32, margin: '0 0 12px', color: '#1e293b' }}>Algemene voorwaarden</h1>
       <p style={{ color: '#64748b', marginTop: 0 }}>
-        <strong>Versie:</strong> 12 november 2026 · Van toepassing op fajaede.eu, fajaede Builder en de Developer API
+        <strong>Versie:</strong> 16 december 2026 · Van toepassing op fajaede.eu, fajaede Builder en de Developer API
       </p>
 
       <Section title="1. Wie zijn wij?">
@@ -103,14 +103,17 @@ export default function AlgemeneVoorwaarden() {
 
       <Section title="5. Prijzen en betaling">
         <ul>
-          <li>Na uw gratis aanvraag kost elke generatie 1 credit.</li>
           <li>
-            Een creditpakket bevat 10 credits en kost <strong>€5,00</strong> (€0,50 per generatie). Dit is
+            Na uw gratis aanvraag kost elke generatie 1 credit. Een onderdeel van een website door AI laten
+            herschrijven kost ook 1 credit. Teksten, foto&apos;s, logo en kleur zelf aanpassen is gratis.
+          </li>
+          <li>
+            Een creditpakket bevat 10 credits en kost <strong>€5,00</strong> (€0,50 per generatie of herschreven onderdeel). Dit is
             een eenmalige betaling, geen abonnement.
           </li>
           <li>Betalingen verlopen via onze betaaldienstverlener Mollie. Wij ontvangen geen kaart- of bankgegevens.</li>
           <li>
-            Mislukt een generatie door een technische fout aan onze kant, dan wordt er geen credit afgeschreven of wordt
+            Mislukt een generatie of herschrijving door een technische fout aan onze kant, dan wordt er geen credit afgeschreven of wordt
             de credit automatisch teruggezet.
           </li>
           <li>Credits zijn persoonlijk, niet overdraagbaar en niet inwisselbaar voor geld.</li>

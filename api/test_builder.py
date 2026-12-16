@@ -366,6 +366,56 @@ class BuilderTests(unittest.TestCase):
         _, charge_type = builder._reserve_usage("free-4", "198.51.100.7")
         self.assertEqual(charge_type, "free")
 
+    def _rewrite(self, answer, credits, texts=("Kop", "Bel [telefoonnummer]")):
+        app = FastAPI()
+        app.include_router(builder.router, prefix="/api/builder")
+
+        class FakeCompletions:
+            async def create(self, **_kwargs):
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(answer)))]
+                )
+
+        app.state.openai_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+        connection = builder._connect()
+        connection.execute("UPDATE builder_accounts SET credits = ? WHERE id = 'account-1'", (credits,))
+        connection.execute(
+            "INSERT OR REPLACE INTO builder_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)",
+            (builder._hash("rewrite-session"), "account-1", int(time.time()) + 3600),
+        )
+        connection.commit()
+        connection.close()
+        with TestClient(app) as client:
+            client.cookies.set(builder.SESSION_COOKIE, "rewrite-session")
+            response = client.post(
+                "/api/builder/rewrite",
+                json={"texts": list(texts), "instruction": "Maak het korter", "industry": "Bakker"},
+            )
+        connection = builder._connect()
+        row = connection.execute("SELECT credits, free_used FROM builder_accounts WHERE id = 'account-1'").fetchone()
+        connection.close()
+        return response, row["credits"], row["free_used"]
+
+    def test_rewrite_costs_one_credit_and_never_the_free_request(self):
+        good = {"teksten": {"1": "Nieuwe kop", "2": "Bel [telefoonnummer]"}}
+        response, credits, free_used = self._rewrite(good, 2)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["texts"], ["Nieuwe kop", "Bel [telefoonnummer]"])
+        self.assertEqual((credits, free_used), (1, 0))
+
+        response, credits, free_used = self._rewrite(good, 0)
+        self.assertEqual(response.status_code, 402)
+        self.assertEqual((credits, free_used), (0, 0))
+
+    def test_failed_rewrite_is_refunded_and_large_input_refused(self):
+        for bad in ({"teksten": {"1": "Alleen de kop"}}, {"teksten": ["x"]}, {}):
+            response, credits, _ = self._rewrite(bad, 3)
+            self.assertEqual(response.status_code, 502)
+            self.assertEqual(credits, 3)
+        response, credits, _ = self._rewrite({}, 3, texts=["x" * 2000] * 7)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(credits, 3)
+
     def test_generated_html_is_stripped_of_active_content(self):
         cleaned = _strip_active_content(
             '<html><body onload="x()"><script>a</script>'

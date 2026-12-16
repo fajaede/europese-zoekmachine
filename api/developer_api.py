@@ -26,7 +26,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 MOLLIE_API_BASE = "https://api.mollie.com/v2"
-TERMS_VERSION = "2026-11-12"
+TERMS_VERSION = "2026-12-16"
 FREE_DAILY_LIMIT = 100
 
 # What a developer says they want to use the API for (optional checkboxes at registration). Only these keys are

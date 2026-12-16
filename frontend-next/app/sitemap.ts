@@ -20,13 +20,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     {
       url: `${baseUrl}/algemene-voorwaarden`,
-      lastModified: "2026-11-19",
+      lastModified: "2026-12-16",
       changeFrequency: "yearly",
       priority: 0.5,
     },
     {
       url: `${baseUrl}/builder`,
-      lastModified: "2026-11-22",
+      lastModified: "2026-12-16",
       changeFrequency: "monthly",
       priority: 0.7,
     },

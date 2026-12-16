@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import AccentPicker from './AccentPicker';
 import ImagePanel from './ImagePanel';
+import TextPanel from './TextPanel';
 import PreviewFrame, { type Device } from './PreviewFrame';
 import { applyEdits, dataUrlBytes, makeZip, type SiteEdits } from './site-images';
 
@@ -203,15 +204,17 @@ export default function BuilderPage() {
   const [activeSiteId, setActiveSiteId] = useState<string | null>(null);
   const [edits, setEdits] = useState<SiteEdits>(NO_EDITS);
   const editsRef = useRef<SiteEdits>(NO_EDITS);
+  const activeSiteRef = useRef<string | null>(null);
   const [storageWarning, setStorageWarning] = useState(false);
   const [device, setDevice] = useState<Device>('desktop');
-  // the page as shown and downloaded: the generated HTML with the visitor's own colour, photos and logo
+  // the page as shown and downloaded: the generated HTML with the visitor's own texts, colour, photos and logo
   const displayHtml = useMemo(() => (result ? applyEdits(result.html, edits).html : ''), [result, edits]);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     editsRef.current = edits;
-  }, [edits]);
+    activeSiteRef.current = activeSiteId;
+  }, [edits, activeSiteId]);
 
   // Restore the sites kept in this browser; the newest opens again after a reload.
   useEffect(() => {
@@ -280,6 +283,15 @@ export default function BuilderPage() {
   }
 
   function changeEdits(update: (current: SiteEdits) => SiteEdits) {
+    // a photo or rewrite can finish after another site was opened: then only the saved site changes
+    if (activeSiteId !== activeSiteRef.current) {
+      setSavedSites(
+        writeSavedSites(
+          readSavedSites().map((site) => (site.id === activeSiteId ? { ...site, edits: update(site.edits ?? NO_EDITS) } : site)),
+        ),
+      );
+      return;
+    }
     const next = update(editsRef.current);
     editsRef.current = next;
     setEdits(next);
@@ -293,6 +305,21 @@ export default function BuilderPage() {
     setSavedSites(stored);
     const kept = stored.find((site) => site.id === activeSiteId);
     setStorageWarning(!kept || JSON.stringify(kept.edits ?? NO_EDITS) !== JSON.stringify(next));
+  }
+
+  async function rewriteTexts(texts: string[], instruction: string): Promise<string[]> {
+    const active = savedSites.find((site) => site.id === activeSiteId);
+    const response = await fetch('/api/builder/rewrite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts, instruction, industry: (active?.label ?? industry).slice(0, 100) }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(data?.texts) || data.texts.length !== texts.length) {
+      throw new Error(typeof data?.detail === 'string' ? data.detail : 'Herschrijven is niet gelukt. Probeer het later opnieuw.');
+    }
+    void refreshAccount().catch(() => undefined);
+    return data.texts as string[];
   }
 
   function saveSite(generated: BuilderResponse) {
@@ -606,7 +633,7 @@ export default function BuilderPage() {
             </p>
             <h2 className="text-2xl font-bold text-slate-900">Eén website gratis proberen</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-              Na je gratis aanvraag betaal je €0,50 per generatie. Laad 10 credits op voor €5,00.
+              Na je gratis aanvraag betaal je €0,50 per generatie of herschreven onderdeel; zelf aanpassen is gratis. Laad 10 credits op voor €5,00.
               Eenmalige betaling, geen abonnement.
             </p>
           </div>
@@ -1112,6 +1139,16 @@ export default function BuilderPage() {
                 )}
               </div>
             </div>
+            {result && (
+              <TextPanel
+                key={`texts-${activeSiteId ?? 'unsaved'}`}
+                html={result.html}
+                edits={edits}
+                onChange={changeEdits}
+                onRewrite={rewriteTexts}
+                credits={account?.authenticated ? account.credits : null}
+              />
+            )}
             {result && (
               <ImagePanel
                 html={result.html}

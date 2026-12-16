@@ -10,14 +10,14 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
 from api.client_ip import client_ip as shared_client_ip
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from api.disposable_domains import is_disposable_email
 from api.email_utils import send_email
@@ -42,7 +42,7 @@ MOLLIE_API_BASE = "https://api.mollie.com/v2"
 
 
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
-TERMS_VERSION = "2026-11-12"
+TERMS_VERSION = "2026-12-16"
 
 
 class CheckoutRequest(BaseModel):
@@ -72,6 +72,20 @@ class WebsiteRequest(BaseModel):
     design: Literal["licht", "modern"] = "licht"   # "modern" = fixed dark (web3) stylesheet
     style: str = Field(default="", max_length=100)  # extra style wishes, free text
     description: str = Field(min_length=10, max_length=1500)
+
+
+class RewriteRequest(BaseModel):
+    """The texts of one section of a generated page, in page order."""
+
+    texts: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field(min_length=1, max_length=150)
+    instruction: str = Field(min_length=3, max_length=500)
+    industry: str = Field(default="", max_length=100)
+
+    @model_validator(mode="after")
+    def _bounded_total(self) -> "RewriteRequest":
+        if sum(len(text) for text in self.texts) > 12_000:
+            raise ValueError("Dit onderdeel is te groot om in één keer te herschrijven.")
+        return self
 
 
 def _connect() -> sqlite3.Connection:
@@ -243,6 +257,10 @@ VERIFY_LIMITS = (
 GENERATE_LIMITS = (
     ("generate-account", 60 * 60, _env_int("BUILDER_GENERATE_PER_ACCOUNT_HOUR", 10)),
     ("generate-ip", 60 * 60, _env_int("BUILDER_GENERATE_PER_IP_HOUR", 15)),
+)
+REWRITE_LIMITS = (
+    ("rewrite-account", 60 * 60, _env_int("BUILDER_REWRITE_PER_ACCOUNT_HOUR", 30)),
+    ("rewrite-ip", 60 * 60, _env_int("BUILDER_REWRITE_PER_IP_HOUR", 40)),
 )
 FREE_LIMITS = (
     ("free-ip", 24 * 60 * 60, _env_int("BUILDER_FREE_PER_IP_DAY", 3)),
@@ -431,7 +449,10 @@ def _set_session_cookie(response: Response, request: Request, token: str) -> Non
     )
 
 
-def _reserve_usage(account_id: str, client_ip: str = "unknown") -> tuple[str, str]:
+def _reserve_usage(
+    account_id: str, client_ip: str = "unknown", rewrite: bool = False
+) -> tuple[str, str]:
+    """Reserve the free request or one credit. A rewrite always costs a credit."""
     connection = _connect()
     usage_id = str(uuid.uuid4())
     try:
@@ -442,17 +463,19 @@ def _reserve_usage(account_id: str, client_ip: str = "unknown") -> tuple[str, st
         ).fetchone()
         if not account:
             raise HTTPException(status_code=401, detail="Builder-account niet gevonden.")
-        free_available = _free_available(
+        free_available = not rewrite and _free_available(
             connection, account_id, account["email"], account["free_used"]
         )
 
         keys = {
             "generate-account": account_id,
             "generate-ip": client_ip,
+            "rewrite-account": account_id,
+            "rewrite-ip": client_ip,
             "free-ip": client_ip,
             "free-global": "all",
         }
-        limits = list(GENERATE_LIMITS)
+        limits = list(REWRITE_LIMITS if rewrite else GENERATE_LIMITS)
         if free_available:
             limits += list(FREE_LIMITS)
         if not _consume_rate_limits(
@@ -487,7 +510,9 @@ def _reserve_usage(account_id: str, client_ip: str = "unknown") -> tuple[str, st
             raise HTTPException(
                 status_code=402,
                 detail=(
-                    "De gratis aanvraag is al gebruikt voor dit e-mailadres (of een variant "
+                    "Herschrijven door AI kost 1 credit. Koop een pakket van 10 credits voor €5,00."
+                    if rewrite
+                    else "De gratis aanvraag is al gebruikt voor dit e-mailadres (of een variant "
                     "ervan). Koop een pakket van 10 credits voor €5,00."
                 ),
             )
@@ -990,4 +1015,31 @@ async def generate(payload: WebsiteRequest, request: Request) -> dict:
         raise HTTPException(
             status_code=502,
             detail="De website kon niet worden gegenereerd. Je aanvraag is niet in rekening gebracht.",
+        ) from error
+
+
+@router.post("/rewrite")
+async def rewrite(payload: RewriteRequest, request: Request) -> dict:
+    """Let the AI rewrite the texts of one section; costs 1 credit, refunded when it fails."""
+    _require_same_origin(request)
+    account = _get_session_account(request)
+    usage_id, _ = _reserve_usage(account["id"], _client_ip(request), rewrite=True)
+    try:
+        client = getattr(request.app.state, "openai_client", None)
+        if client is None:
+            raise HTTPException(status_code=503, detail="OpenAI is niet geconfigureerd.")
+        texts = await WebsiteGeneratorService().rewrite_texts(
+            payload.texts, payload.instruction, payload.industry, client
+        )
+        _finish_usage(usage_id, refund=False)
+        return {"texts": texts}
+    except HTTPException:
+        _finish_usage(usage_id, refund=True)
+        raise
+    except Exception as error:
+        _finish_usage(usage_id, refund=True)
+        logger.exception("Section rewrite failed")
+        raise HTTPException(
+            status_code=502,
+            detail="Herschrijven is niet gelukt. Je credit is niet afgeschreven.",
         ) from error
